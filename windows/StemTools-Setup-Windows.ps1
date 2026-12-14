@@ -9,11 +9,9 @@ Sets up four commands that work from any cmd window:
                          Guitar, Orchestra, Synth, Other)
   stemdownload <link>    audiodownload, then stemsplit
 
-What it installs if missing: yt-dlp, ffmpeg and deno (through winget),
-Ultimate Vocal Remover 6 and six separation models (about 3 GB in total).
-Nothing needs administrator rights. Running it again updates an existing
-install: it starts from the folders already in use and only downloads what
-is new.
+Installs what is missing: yt-dlp, ffmpeg and deno (through winget), Ultimate
+Vocal Remover 6 and six separation models. Running it again updates an
+existing install.
 
 Run it straight from the web (this opens the setup window):
   powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/KaiTownsend/stemtools-setup/main/windows/StemTools-Setup-Windows.ps1 | iex"
@@ -40,7 +38,6 @@ $UvrReleases  = "https://github.com/Anjok07/ultimatevocalremovergui/releases/dow
 $UvrDefault   = Join-Path $env:LOCALAPPDATA 'Programs\Ultimate Vocal Remover 6'
 $UvrUninstKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{744FA7A0-2DC3-4C20-96A6-211B09B8E5DC}_is1'
 
-# File names are the ones UVR expects; links come from UVR's own Download Center lists.
 $Models = [ordered]@{
     'model_scnet_ep_54_sdr_9.8051.ckpt' = 'https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.13/model_scnet_ep_54_sdr_9.8051.ckpt'
     'xlance_key_mss.ckpt'               = 'https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/key_mss.pth'
@@ -50,8 +47,7 @@ $Models = [ordered]@{
     'xlance_syn_mss1.ckpt'              = 'https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/syn_mss1.pth'
 }
 
-# Updating: when StemTools is already set up on this PC, start from its folders
-# (anything given on the command line still wins).
+# Updating: start from the folders already in use.
 $script:Updating = $false
 try {
     $existing = Get-Command 'stemsplit.cmd' -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -209,28 +205,17 @@ function Add-ToUserPath([string]$dir) {
 # ------------------------------------------------- the files that get written ---
 $ToolScript = @'
 # StemTools: audiodownload / videodownload / stemsplit / stemdownload
-# Written by StemTools-Setup. Folders are read from stemtools.config.json beside this file.
 param([string]$Command, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)
 
 $cfg = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'stemtools.config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-# --synth (stemsplit and stemdownload): find the Synth before the Orchestra.
 $synthFirst = @($Rest) -contains '--synth'
 $Rest = @($Rest | Where-Object { $_ -ne '--synth' })
 $arg = (($Rest -join ' ').Trim()).Trim('"')
 $audioExt = '.wav', '.flac', '.mp3', '.m4a', '.aiff', '.aif', '.ogg', '.opus'
 
-# The separation chain. Every step keeps its remainder, so the eight stems still
-# add up to the original mix:
-#   1. a 4-stem model takes out Drums, Bass and Vocals
-#   2. melodic sounds that leaked into the Drums are moved back into the remainder
-#   3. Keys, then Guitar, are pulled out of the remainder
-#   4. Synth is found with the 48 kHz models: orchestra first, then synth from
-#      what is left (the other way round, the synth model takes the strings too)
-#   5. Orchestra is taken from "remainder minus Synth" with the 44.1 kHz
-#      orchestra model, which sounds clearer; whatever is left is Other
+# Each step keeps its remainder, so the stems still add up to the original mix.
 # The synth and orchestra models both take most of what they are given, so the
-# one that goes first wins. With --synth, for songs that are mostly synths, steps
-# 4 and 5 become: Synth straight from the remainder, then Orchestra and Other.
+# one that runs first wins: orchestra by default, synth with --synth.
 $models = @{
     FourStem      = '4S-SCNet-XL-ZFTurbo'
     Keys          = 'xlance_key_mss.ckpt'
@@ -242,8 +227,7 @@ $models = @{
 
 function Stop-WithError([string]$msg) { Write-Host $msg -ForegroundColor Red; exit 1 }
 
-# With no link after the command, ask for it. A pasted answer is read as plain
-# text, so a link containing "&" is safe (after the command, cmd cuts the line there).
+# A link typed at the prompt can contain "&" (after the command, cmd cuts the line there).
 function Get-Link {
     if ($arg) { return $arg }
     $typed = (Read-Host 'Paste the link and press Enter').Trim().Trim('"')
@@ -253,8 +237,7 @@ function Get-Link {
 
 function Get-Audio([string]$url) {
     New-Item -ItemType Directory -Force -Path $cfg.audioDir | Out-Null
-    # yt-dlp writes the saved file's path here, so stemdownload splits this song
-    # even when it was downloaded before and is not the newest file in the folder.
+    # yt-dlp writes the saved file's path here.
     $pathFile = Join-Path $env:TEMP ('stemtools-' + [guid]::NewGuid().ToString('N') + '.txt')
     yt-dlp --no-playlist --no-mtime -f 'bestaudio/best' -x --audio-format wav --print-to-file 'after_move:filepath' $pathFile -o (Join-Path $cfg.audioDir '%(title)s.%(ext)s') $url
     $code = $LASTEXITCODE
@@ -317,8 +300,7 @@ function Split-Song($file) {
         Move-Item -LiteralPath $fileItem.FullName -Destination (Join-Path $out "$base ($stem).wav") -Force
     }
 
-    # Adds two files of the same length, or subtracts the second from the first.
-    # (amix ignores the sign of a weight, so to subtract, the second file is inverted first.)
+    # amix ignores the sign of a weight, so to subtract, the second file is inverted first.
     function Merge-Audio($first, $second, [bool]$subtract, $outPath) {
         $graph = 'amix=inputs=2:normalize=0'
         if ($subtract) { $graph = "[1:a]aeval='-val(ch)':c=same[inverted];[0:a][inverted]$graph" }
@@ -370,8 +352,7 @@ function Split-Song($file) {
     }
     finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 
-    # A stem that is above -40 dB for less than a second in total has nothing in it
-    # worth a track: it is folded into Other and its file is not kept.
+    # A stem above -40 dB for less than a second in total is folded into Other.
     function Get-LoudSeconds($path) {
         $text = (& ffmpeg -hide_banner -nostats -i $path -af 'silencedetect=noise=-40dB:d=0.1' -f null - 2>&1 | Out-String)
         $m = [regex]::Match($text, 'Duration: (\d+):(\d+):([\d.]+)')
@@ -400,8 +381,7 @@ function Split-Song($file) {
         Write-Host "  Nothing in: $($empty -join ', ') (folded into Other)"
     }
 
-    # The untouched song goes next to its stems. "#" sorts ahead of letters and
-    # digits, so it stays at the top of the folder when sorted by name.
+    # "#" sorts to the top of the folder.
     Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $out "# Full Song - $base$($file.Extension)") -Force
 
     $secs = [int]((Get-Date) - $started).TotalSeconds
@@ -425,7 +405,6 @@ switch ($Command) {
 }
 '@
 
-# Each command is a tiny .cmd that hands everything typed after it to the script above.
 $Wrappers = @{
     'audiodownload.cmd' = 'audio'
     'videodownload.cmd' = 'video'
@@ -462,8 +441,7 @@ function Invoke-Setup {
     Write-Log "Download tools"
     Install-WingetTool 'yt-dlp' 'yt-dlp.yt-dlp'
     Install-WingetTool 'ffmpeg' 'Gyan.FFmpeg'
-    # yt-dlp needs a JavaScript runtime for YouTube, and deno is the one it uses
-    # without extra options (Node.js alone leaves it warning about missing formats).
+    # yt-dlp needs deno for YouTube.
     Install-WingetTool 'deno' 'DenoLand.Deno'
 
     Write-Log "Stem separator"

@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""StemTools for macOS: audiodownload / videodownload / stemsplit / stemdownload.
-
-Installed by StemTools-Setup-Mac.sh. Folders are read from
-stemtools.config.json beside this file. Uses only the standard library; the
-separation itself is done by Ultimate Vocal Remover 6 run from source
-(python -m uvr6.cli) in the environment this script is started with.
-"""
+"""StemTools for macOS: audiodownload / videodownload / stemsplit / stemdownload."""
 import json
 import os
 import re
@@ -19,18 +13,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 AUDIO_EXT = {".wav", ".flac", ".mp3", ".m4a", ".aiff", ".aif", ".ogg", ".opus"}
 
-# The separation chain. Every step keeps its remainder, so the eight stems still
-# add up to the original mix:
-#   1. a 4-stem model takes out Drums, Bass and Vocals
-#   2. melodic sounds that leaked into the Drums are moved back into the remainder
-#   3. Keys, then Guitar, are pulled out of the remainder
-#   4. Synth is found with the 48 kHz models: orchestra first, then synth from
-#      what is left (the other way round, the synth model takes the strings too)
-#   5. Orchestra is taken from "remainder minus Synth" with the 44.1 kHz
-#      orchestra model, which sounds clearer; whatever is left is Other
+# Each step keeps its remainder, so the stems still add up to the original mix.
 # The synth and orchestra models both take most of what they are given, so the
-# one that goes first wins. With --synth, for songs that are mostly synths, steps
-# 4 and 5 become: Synth straight from the remainder, then Orchestra and Other.
+# one that runs first wins: orchestra by default, synth with --synth.
 FOUR_STEM = "4S-SCNet-XL-ZFTurbo"
 KEYS = "xlance_key_mss.ckpt"
 GUITAR = "xlance_gtr_mss.ckpt"
@@ -74,8 +59,7 @@ def run_ytdlp(args):
 def get_audio(cfg, url):
     out = Path(cfg["audioDir"])
     out.mkdir(parents=True, exist_ok=True)
-    # yt-dlp writes the saved file's path here, so stemdownload splits this song
-    # even when it was downloaded before and is not the newest file in the folder.
+    # yt-dlp writes the saved file's path here.
     with tempfile.TemporaryDirectory(prefix="stemtools-") as tmp:
         path_file = Path(tmp) / "path.txt"
         run_ytdlp(["-f", "bestaudio/best", "-x", "--audio-format", "wav",
@@ -225,8 +209,7 @@ def split_song(cfg, song, synth_first=False):
         save(stem_file(folder, "Orchestra"), "Orchestra")
         save(stem_file(folder, "No Orchestra"), "Other")
 
-    # A stem that is above -40 dB for less than a second in total has nothing in
-    # it worth a track: it is folded into Other and its file is not kept.
+    # A stem above -40 dB for less than a second in total is folded into Other.
     empty = [stem for stem in ("Drums", "Bass", "Vocals", "Keys", "Guitar", "Synth", "Orchestra")
              if loud_seconds(out / f"{base} ({stem}).wav") < 1.0]
     if empty:
@@ -243,8 +226,7 @@ def split_song(cfg, song, synth_first=False):
             (out / f"{base} ({stem}).wav").unlink()
         print(f"  Nothing in: {', '.join(empty)} (folded into Other)")
 
-    # The untouched song goes next to its stems. "#" sorts ahead of letters and
-    # digits, so it stays at the top of the folder when sorted by name.
+    # "#" sorts to the top of the folder.
     shutil.copy2(str(song), str(out / f"# Full Song - {base}{song.suffix}"))
 
     print(f"\nDone in {int(time.time() - started)} s. Stems saved to: {out}")
@@ -258,7 +240,6 @@ def main():
     if len(sys.argv) < 2:
         fail("Commands: audiodownload, videodownload, stemsplit, stemdownload")
     command = sys.argv[1]
-    # --synth (stemsplit and stemdownload): find the Synth before the Orchestra.
     words = sys.argv[2:]
     synth_first = "--synth" in words
     arg = " ".join(word for word in words if word != "--synth").strip().strip('"')

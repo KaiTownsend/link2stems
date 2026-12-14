@@ -9,11 +9,8 @@
 #                          Guitar, Orchestra, Synth, Other)
 #   stemdownload <link>    audiodownload, then stemsplit
 #
-# Everything it needs is downloaded into its own folder: uv, deno, yt-dlp and
-# ffmpeg, the Ultimate Vocal Remover 6 source code with its own Python
-# environment, and six separation models. Nothing has to be installed
-# beforehand and nothing needs sudo. Running it again updates an existing
-# install: it suggests the folders already in use and only downloads what is new.
+# Everything it needs is downloaded into its own folder. Running it again
+# updates an existing install.
 #
 # Run it in Terminal:
 #   bash StemTools-Setup-Mac.sh
@@ -27,7 +24,6 @@ UVR_TAG="v6.0.1"   # the version this setup was written for
 UVR_SOURCE="https://github.com/Anjok07/ultimatevocalremovergui/archive/refs/tags/${UVR_TAG}.tar.gz"
 PYTHON_VERSION="3.12"
 
-# File names are the ones UVR expects; links come from UVR's own Download Center lists.
 MODEL_NAMES=(
   "model_scnet_ep_54_sdr_9.8051.ckpt"
   "xlance_key_mss.ckpt"
@@ -79,8 +75,7 @@ if [ "$(uname -s)" != "Darwin" ] && [ "$DRY_RUN" -eq 0 ]; then
   stop "This setup is for macOS. Use the Windows line from the README instead."
 fi
 
-# stemtools.py sits beside this file in the zip download. When the setup is run
-# straight from the web (the one-line install) it is downloaded instead.
+# When the setup is run straight from the web, stemtools.py is downloaded.
 RAW_BASE="https://raw.githubusercontent.com/KaiTownsend/stemtools-setup/main/mac"
 TOOL_SOURCE="$SCRIPT_DIR/stemtools.py"
 FETCHED_DIR=""
@@ -101,7 +96,6 @@ DEF_VIDEO="$HOME/StemTools/video"
 DEF_STEMS="$HOME/StemTools/stems"
 DEF_BIN="$HOME/StemTools/bin"
 DEF_ENGINE="$HOME/StemTools/engine"
-# The setup saves its answers beside the commands (stemtools.setup-answers).
 OLD_BIN="$DEF_BIN"
 if have stemsplit; then OLD_BIN="$(dirname "$(command -v stemsplit)")"; fi
 if [ -f "$OLD_BIN/stemtools.setup-answers" ]; then
@@ -144,9 +138,8 @@ say "  commands $BIN_DIR"
 say "  engine   $ENGINE_DIR"
 
 # ------------------------------------------------------------------- tools ---
-# Each tool is downloaded straight from its publisher into the engine folder,
-# so nothing (Homebrew, Xcode tools) has to be installed beforehand. The
-# commands put this folder on their own PATH; the rest of the Mac is untouched.
+# Each tool is downloaded from its publisher into the engine folder; the
+# commands put that folder on their own PATH.
 say ""
 say "Tools"
 export PATH="$TOOLS_DIR:$PATH"
@@ -201,8 +194,6 @@ else
   uv pip install --python "$PYTHON" -r "$SRC_DIR/requirements/base.txt" -r "$SRC_DIR/requirements/macos.txt"
 fi
 
-# yt-dlp and ffmpeg are installed into the same Python environment and linked
-# into the tools folder.
 if [ -x "$TOOLS_DIR/yt-dlp" ] && "$PYTHON" -c "import yt_dlp" >/dev/null 2>&1; then
   say "  yt-dlp: already there"
 elif [ "$DRY_RUN" -eq 1 ]; then

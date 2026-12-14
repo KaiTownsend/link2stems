@@ -11,7 +11,7 @@ Four commands for your terminal, on Windows and Mac:
 
 ## Install
 
-**Windows:** press the Windows key, type `cmd`, press Enter, then paste this line and press Enter:
+**Windows:** open **Command Prompt**, paste this line and press Enter:
 
 ```
 powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/KaiTownsend/stemtools-setup/main/windows/StemTools-Setup-Windows.ps1 | iex"
@@ -27,7 +27,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/KaiTownsend/stemtools-se
 
 Press Return to accept each suggested folder, or type your own.
 
-On both, wait for "All done", then open a new terminal window. The setup downloads everything it needs (several GB) and never asks for a password or administrator rights.
+On both, wait for "All done", then open a new terminal window. The setup downloads everything it needs (several GB).
 
 Splitting is fastest on a Windows PC with an NVIDIA graphics card or a Mac with Apple silicon. On other computers it still works, but is much slower.
 
@@ -56,10 +56,6 @@ stemsplit some words --synth
 ```
 
 Leave it off for everything else. Without it, the orchestra is found first, which is the right choice for orchestral and mixed songs.
-
-### What to expect
-
-No split is perfect: a sound sometimes ends up partly in another stem. Synths and orchestra are the hardest pair to tell apart, and whichever is looked for first takes most of both. That is what `--synth` changes.
 
 ## Credits
 
