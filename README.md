@@ -57,6 +57,8 @@ stemsplit some words --synth
 
 Leave it off for everything else. Without it, the orchestra is found first, which is the right choice for orchestral and mixed songs.
 
+Expect some tracks to bleed into each other regardless: especially Orchestra/Synth tracks.
+
 ## Credits
 
 This repository contains only setup and wrapper scripts. They download and use [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](https://ffmpeg.org), [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui), the SCNet XL model from [Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training) and the [xlance MSR](https://huggingface.co/chenxie95/xlance-msr-ckpt) models, each under its own licence.
