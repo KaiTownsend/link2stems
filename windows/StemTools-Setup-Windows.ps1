@@ -354,8 +354,9 @@ function Split-Song($file) {
     }
     finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 
-    # the untouched song goes next to its stems
-    Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $out "$base (Full Song)$($file.Extension)") -Force
+    # The untouched song goes next to its stems. "#" sorts ahead of letters and
+    # digits, so it stays at the top of the folder when sorted by name.
+    Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $out "# Full Song - $base$($file.Extension)") -Force
 
     $secs = [int]((Get-Date) - $started).TotalSeconds
     Write-Host ''

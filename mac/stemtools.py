@@ -204,8 +204,9 @@ def split_song(cfg, song):
         save(stem_file(folder, "Orchestra"), "Orchestra")
         save(stem_file(folder, "No Orchestra"), "Other")
 
-    # the untouched song goes next to its stems
-    shutil.copy2(str(song), str(out / f"{base} (Full Song){song.suffix}"))
+    # The untouched song goes next to its stems. "#" sorts ahead of letters and
+    # digits, so it stays at the top of the folder when sorted by name.
+    shutil.copy2(str(song), str(out / f"# Full Song - {base}{song.suffix}"))
 
     print(f"\nDone in {int(time.time() - started)} s. Stems saved to: {out}")
     if not os.environ.get("STEMSPLIT_NOOPEN"):
