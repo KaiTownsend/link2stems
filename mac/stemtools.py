@@ -54,9 +54,17 @@ def run_ytdlp(args):
 def get_audio(cfg, url):
     out = Path(cfg["audioDir"])
     out.mkdir(parents=True, exist_ok=True)
-    run_ytdlp(["-f", "bestaudio/best", "-x", "--audio-format", "wav",
-               "-o", str(out / "%(title)s.%(ext)s"), url])
+    # yt-dlp writes the saved file's path here, so stemdownload splits this song
+    # even when it was downloaded before and is not the newest file in the folder.
+    with tempfile.TemporaryDirectory(prefix="stemtools-") as tmp:
+        path_file = Path(tmp) / "path.txt"
+        run_ytdlp(["-f", "bestaudio/best", "-x", "--audio-format", "wav",
+                   "--print-to-file", "after_move:filepath", str(path_file),
+                   "-o", str(out / "%(title)s.%(ext)s"), url])
+        lines = path_file.read_text(encoding="utf-8").split("\n") if path_file.is_file() else []
+    saved = [line.strip("\r") for line in lines if line.strip()]
     print(f"\nSaved to: {out}")
+    return Path(saved[-1]) if saved else None
 
 
 def get_video(cfg, url):
@@ -172,8 +180,10 @@ def main():
     elif command == "stemdownload":
         if not arg:
             fail("Usage: stemdownload <link>")
-        get_audio(cfg, arg)
-        split_song(cfg, resolve_song(cfg, ""))
+        song = get_audio(cfg, arg)
+        if song is None or not song.is_file():
+            fail("The download finished but its file could not be found, so nothing was split.")
+        split_song(cfg, song)
     else:
         fail("Commands: audiodownload, videodownload, stemsplit, stemdownload")
 

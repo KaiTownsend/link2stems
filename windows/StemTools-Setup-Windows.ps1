@@ -209,8 +209,17 @@ function Stop-WithError([string]$msg) { Write-Host $msg -ForegroundColor Red; ex
 
 function Get-Audio([string]$url) {
     New-Item -ItemType Directory -Force -Path $cfg.audioDir | Out-Null
-    yt-dlp --no-playlist --no-mtime -f 'bestaudio/best' -x --audio-format wav -o (Join-Path $cfg.audioDir '%(title)s.%(ext)s') $url
-    if ($LASTEXITCODE -ne 0) { Stop-WithError 'Download failed.' }
+    # yt-dlp writes the saved file's path here, so stemdownload splits this song
+    # even when it was downloaded before and is not the newest file in the folder.
+    $pathFile = Join-Path $env:TEMP ('stemtools-' + [guid]::NewGuid().ToString('N') + '.txt')
+    yt-dlp --no-playlist --no-mtime -f 'bestaudio/best' -x --audio-format wav --print-to-file 'after_move:filepath' $pathFile -o (Join-Path $cfg.audioDir '%(title)s.%(ext)s') $url
+    $code = $LASTEXITCODE
+    $script:LastAudio = $null
+    if (Test-Path -LiteralPath $pathFile) {
+        $script:LastAudio = @(Get-Content -LiteralPath $pathFile -Encoding UTF8 | Where-Object { $_.Trim() })[-1]
+        Remove-Item -LiteralPath $pathFile -Force -ErrorAction SilentlyContinue
+    }
+    if ($code -ne 0) { Stop-WithError 'Download failed.' }
     Write-Host ''
     Write-Host "Saved to: $($cfg.audioDir)"
 }
@@ -298,7 +307,10 @@ switch ($Command) {
     'stemdownload' {
         if (-not $arg) { Stop-WithError 'Usage: stemdownload <link>' }
         Get-Audio $arg
-        Split-Song (Resolve-Song '')
+        if (-not $script:LastAudio -or -not (Test-Path -LiteralPath $script:LastAudio -PathType Leaf)) {
+            Stop-WithError 'The download finished but its file could not be found, so nothing was split.'
+        }
+        Split-Song (Get-Item -LiteralPath $script:LastAudio)
     }
     default { Stop-WithError 'Commands: audiodownload, videodownload, stemsplit, stemdownload' }
 }
