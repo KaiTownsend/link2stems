@@ -28,13 +28,15 @@ AUDIO_EXT = {".wav", ".flac", ".mp3", ".m4a", ".aiff", ".aif", ".ogg", ".opus"}
 #      what is left (the other way round, the synth model takes the strings too)
 #   5. Orchestra is taken from "remainder minus Synth" with the 44.1 kHz
 #      orchestra model, which sounds clearer; whatever is left is Other
+# The synth and orchestra models both take most of what they are given, so the
+# one that goes first wins. With --synth, for songs that are mostly synths, steps
+# 4 and 5 become: Synth straight from the remainder, then Orchestra and Other.
 FOUR_STEM = "4S-SCNet-XL-ZFTurbo"
 KEYS = "xlance_key_mss.ckpt"
 GUITAR = "xlance_gtr_mss.ckpt"
 ORCHESTRA = "xlance_orch_mss.ckpt"
 ORCHESTRA_FIND = "xlance_orch_mss1.ckpt"
 SYNTH_FIND = "xlance_syn_mss1.ckpt"
-STEP_COUNT = 7
 
 def fail(message):
     print(message, file=sys.stderr)
@@ -172,7 +174,7 @@ def loud_seconds(path):
     return total - sum(float(x) for x in re.findall(r"silence_duration: ([\d.]+)", text))
 
 
-def split_song(cfg, song):
+def split_song(cfg, song, synth_first=False):
     if not Path(cfg["engineDir"], "uvr6").is_dir():
         fail(f"The separation engine was not found in {cfg['engineDir']}. Run the StemTools setup again.")
     base = song.stem
@@ -187,12 +189,13 @@ def split_song(cfg, song):
         work = Path(work)
 
         def step(number, label, model, input_path):
-            print(f"  {number}/{STEP_COUNT}  {label}", flush=True)
+            print(f"  {number}/{step_count}  {label}", flush=True)
             folder = work / f"step{number}"
             run_model(cfg, model, input_path, folder)
             return folder
 
-        print(f"Splitting: {song.name}")
+        step_count = 6 if synth_first else 7
+        print(f"Splitting (synth first): {song.name}" if synth_first else f"Splitting: {song.name}")
         folder = step(1, "Drums, Bass, Vocals", FOUR_STEM, song)
         for stem in ("Bass", "Vocals"):
             save(stem_file(folder, stem), stem)
@@ -208,13 +211,17 @@ def split_song(cfg, song):
         save(stem_file(folder, "Guitar"), "Guitar")
         rest = stem_file(folder, "No Guitar")
 
-        folder = step(5, "Synth (pass 1 of 2)", ORCHESTRA_FIND, rest)
-        folder = step(6, "Synth (pass 2 of 2)", SYNTH_FIND, stem_file(folder, "No Orchestra"))
-        synth = stem_file(folder, "Synthesizer")
-        no_synth = combine(rest, synth, work / "no-synth.wav", subtract=True)
-        save(synth, "Synth")
-
-        folder = step(7, "Orchestra", ORCHESTRA, no_synth)
+        if synth_first:
+            folder = step(5, "Synth", SYNTH_FIND, rest)
+            save(stem_file(folder, "Synthesizer"), "Synth")
+            folder = step(6, "Orchestra", ORCHESTRA, stem_file(folder, "No Synthesizer"))
+        else:
+            folder = step(5, "Synth (pass 1 of 2)", ORCHESTRA_FIND, rest)
+            folder = step(6, "Synth (pass 2 of 2)", SYNTH_FIND, stem_file(folder, "No Orchestra"))
+            synth = stem_file(folder, "Synthesizer")
+            no_synth = combine(rest, synth, work / "no-synth.wav", subtract=True)
+            save(synth, "Synth")
+            folder = step(7, "Orchestra", ORCHESTRA, no_synth)
         save(stem_file(folder, "Orchestra"), "Orchestra")
         save(stem_file(folder, "No Orchestra"), "Other")
 
@@ -251,7 +258,10 @@ def main():
     if len(sys.argv) < 2:
         fail("Commands: audiodownload, videodownload, stemsplit, stemdownload")
     command = sys.argv[1]
-    arg = " ".join(sys.argv[2:]).strip().strip('"')
+    # --synth (stemsplit and stemdownload): find the Synth before the Orchestra.
+    words = sys.argv[2:]
+    synth_first = "--synth" in words
+    arg = " ".join(word for word in words if word != "--synth").strip().strip('"')
     cfg = load_config()
 
     if command == "audio":
@@ -259,12 +269,12 @@ def main():
     elif command == "video":
         get_video(cfg, arg or ask_link())
     elif command == "split":
-        split_song(cfg, resolve_song(cfg, arg))
+        split_song(cfg, resolve_song(cfg, arg), synth_first)
     elif command == "stemdownload":
         song = get_audio(cfg, arg or ask_link())
         if song is None or not song.is_file():
             fail("The download finished but its file could not be found, so nothing was split.")
-        split_song(cfg, song)
+        split_song(cfg, song, synth_first)
     else:
         fail("Commands: audiodownload, videodownload, stemsplit, stemdownload")
 

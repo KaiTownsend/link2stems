@@ -76,7 +76,7 @@ ask() {
 }
 
 if [ "$(uname -s)" != "Darwin" ] && [ "$DRY_RUN" -eq 0 ]; then
-  stop "This setup is for macOS. On Windows use StemTools-Setup-Windows.cmd."
+  stop "This setup is for macOS. Use the Windows line from the README instead."
 fi
 
 # stemtools.py sits beside this file in the zip download. When the setup is run

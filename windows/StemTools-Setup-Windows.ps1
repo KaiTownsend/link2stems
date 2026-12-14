@@ -1,4 +1,4 @@
-﻿<#
+<#
 StemTools setup
 ===============
 Sets up four commands that work from any cmd window:
@@ -15,7 +15,9 @@ Nothing needs administrator rights. Running it again updates an existing
 install: it starts from the folders already in use and only downloads what
 is new.
 
-Run StemTools-Setup-Windows.cmd for the window, or from a shell:
+Run it straight from the web (this opens the setup window):
+  powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/KaiTownsend/stemtools-setup/main/windows/StemTools-Setup-Windows.ps1 | iex"
+Or from a saved copy, without the window:
   powershell -ExecutionPolicy Bypass -File StemTools-Setup-Windows.ps1 -NoGui `
       -AudioDir D:\a -VideoDir D:\v -StemsDir D:\s -BinDir C:\tools
 Add -DryRun to see what it would do without changing anything.
@@ -211,6 +213,9 @@ $ToolScript = @'
 param([string]$Command, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)
 
 $cfg = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'stemtools.config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+# --synth (stemsplit and stemdownload): find the Synth before the Orchestra.
+$synthFirst = @($Rest) -contains '--synth'
+$Rest = @($Rest | Where-Object { $_ -ne '--synth' })
 $arg = (($Rest -join ' ').Trim()).Trim('"')
 $audioExt = '.wav', '.flac', '.mp3', '.m4a', '.aiff', '.aif', '.ogg', '.opus'
 
@@ -223,6 +228,9 @@ $audioExt = '.wav', '.flac', '.mp3', '.m4a', '.aiff', '.aif', '.ogg', '.opus'
 #      what is left (the other way round, the synth model takes the strings too)
 #   5. Orchestra is taken from "remainder minus Synth" with the 44.1 kHz
 #      orchestra model, which sounds clearer; whatever is left is Other
+# The synth and orchestra models both take most of what they are given, so the
+# one that goes first wins. With --synth, for songs that are mostly synths, steps
+# 4 and 5 become: Synth straight from the remainder, then Orchestra and Other.
 $models = @{
     FourStem      = '4S-SCNet-XL-ZFTurbo'
     Keys          = 'xlance_key_mss.ckpt'
@@ -319,14 +327,16 @@ function Split-Song($file) {
         Get-Item -LiteralPath $outPath
     }
     function Invoke-Step($number, $label, $model, $inputPath) {
-        Write-Host "  $number/7  $label"
+        Write-Host "  $number/$stepCount  $label"
         $dir = Join-Path $work "step$number"
         Invoke-Model $model $inputPath $dir
         $dir
     }
 
+    $stepCount = 7
+    if ($synthFirst) { $stepCount = 6 }
     try {
-        Write-Host "Splitting: $($file.Name)"
+        if ($synthFirst) { Write-Host "Splitting (synth first): $($file.Name)" } else { Write-Host "Splitting: $($file.Name)" }
         $d = Invoke-Step 1 'Drums, Bass, Vocals' $models.FourStem $file.FullName
         foreach ($s in 'Bass', 'Vocals') { Save-Stem (Get-StemFile $d $s) $s }
         $drums = Get-StemFile $d 'Drums'
@@ -342,13 +352,19 @@ function Split-Song($file) {
         Save-Stem (Get-StemFile $d 'Guitar') 'Guitar'
         $rest = Get-StemFile $d 'No Guitar'
 
-        $d = Invoke-Step 5 'Synth (pass 1 of 2)' $models.OrchestraFind $rest.FullName
-        $d = Invoke-Step 6 'Synth (pass 2 of 2)' $models.SynthFind (Get-StemFile $d 'No Orchestra').FullName
-        $synth = Get-StemFile $d 'Synthesizer'
-        $noSynth = Merge-Audio $rest.FullName $synth.FullName $true (Join-Path $work 'no-synth.wav')
-        Save-Stem $synth 'Synth'
-
-        $d = Invoke-Step 7 'Orchestra' $models.Orchestra $noSynth.FullName
+        if ($synthFirst) {
+            $d = Invoke-Step 5 'Synth' $models.SynthFind $rest.FullName
+            Save-Stem (Get-StemFile $d 'Synthesizer') 'Synth'
+            $d = Invoke-Step 6 'Orchestra' $models.Orchestra (Get-StemFile $d 'No Synthesizer').FullName
+        }
+        else {
+            $d = Invoke-Step 5 'Synth (pass 1 of 2)' $models.OrchestraFind $rest.FullName
+            $d = Invoke-Step 6 'Synth (pass 2 of 2)' $models.SynthFind (Get-StemFile $d 'No Orchestra').FullName
+            $synth = Get-StemFile $d 'Synthesizer'
+            $noSynth = Merge-Audio $rest.FullName $synth.FullName $true (Join-Path $work 'no-synth.wav')
+            Save-Stem $synth 'Synth'
+            $d = Invoke-Step 7 'Orchestra' $models.Orchestra $noSynth.FullName
+        }
         Save-Stem (Get-StemFile $d 'Orchestra') 'Orchestra'
         Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
     }
