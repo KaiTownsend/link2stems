@@ -354,6 +354,36 @@ function Split-Song($file) {
     }
     finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 
+    # A stem that is above -40 dB for less than a second in total has nothing in it
+    # worth a track: it is folded into Other and its file is not kept.
+    function Get-LoudSeconds($path) {
+        $text = (& ffmpeg -hide_banner -nostats -i $path -af 'silencedetect=noise=-40dB:d=0.1' -f null - 2>&1 | Out-String)
+        $m = [regex]::Match($text, 'Duration: (\d+):(\d+):([\d.]+)')
+        if (-not $m.Success) { return [double]::MaxValue }   # could not measure: keep the stem
+        [double]$total = [double]$m.Groups[1].Value * 3600 + [double]$m.Groups[2].Value * 60 + [double]$m.Groups[3].Value
+        [double]$quiet = 0
+        foreach ($x in [regex]::Matches($text, 'silence_duration: ([\d.]+)')) { $quiet += [double]$x.Groups[1].Value }
+        $total - $quiet
+    }
+    $empty = @()
+    foreach ($stem in 'Drums', 'Bass', 'Vocals', 'Keys', 'Guitar', 'Synth', 'Orchestra') {
+        if ((Get-LoudSeconds (Join-Path $out "$base ($stem).wav")) -lt 1.0) { $empty += $stem }
+    }
+    if ($empty.Count -gt 0) {
+        $other  = Join-Path $out "$base (Other).wav"
+        $merged = Join-Path $out "$base (Other).merging.wav"
+        $inputs = @('-i', $other)
+        foreach ($stem in $empty) { $inputs += '-i'; $inputs += (Join-Path $out "$base ($stem).wav") }
+        & ffmpeg -v error -y @inputs -filter_complex "amix=inputs=$($empty.Count + 1):normalize=0" -c:a pcm_f32le $merged
+        if ($LASTEXITCODE -ne 0) { Stop-WithError 'ffmpeg could not fold the empty stems into Other.' }
+        Move-Item -LiteralPath $merged -Destination $other -Force
+        foreach ($stem in $empty) {
+            $path = Join-Path $out "$base ($stem).wav"
+            Remove-Item -LiteralPath $path, "$path.asd" -Force -ErrorAction SilentlyContinue
+        }
+        Write-Host "  Nothing in: $($empty -join ', ') (folded into Other)"
+    }
+
     # The untouched song goes next to its stems. "#" sorts ahead of letters and
     # digits, so it stays at the top of the folder when sorted by name.
     Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $out "# Full Song - $base$($file.Extension)") -Force

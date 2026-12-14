@@ -8,6 +8,7 @@ separation itself is done by Ultimate Vocal Remover 6 run from source
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -158,6 +159,19 @@ def combine(first, second, out_path, subtract=False):
     return Path(out_path)
 
 
+def loud_seconds(path):
+    """Seconds for which a file is above -40 dB."""
+    result = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path),
+                             "-af", "silencedetect=noise=-40dB:d=0.1", "-f", "null", "-"],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    text = result.stdout.decode("utf-8", "replace")
+    found = re.search(r"Duration: (\d+):(\d+):([\d.]+)", text)
+    if not found:
+        return float("inf")   # could not measure: keep the stem
+    total = int(found.group(1)) * 3600 + int(found.group(2)) * 60 + float(found.group(3))
+    return total - sum(float(x) for x in re.findall(r"silence_duration: ([\d.]+)", text))
+
+
 def split_song(cfg, song):
     if not Path(cfg["engineDir"], "uvr6").is_dir():
         fail(f"The separation engine was not found in {cfg['engineDir']}. Run the StemTools setup again.")
@@ -203,6 +217,24 @@ def split_song(cfg, song):
         folder = step(7, "Orchestra", ORCHESTRA, no_synth)
         save(stem_file(folder, "Orchestra"), "Orchestra")
         save(stem_file(folder, "No Orchestra"), "Other")
+
+    # A stem that is above -40 dB for less than a second in total has nothing in
+    # it worth a track: it is folded into Other and its file is not kept.
+    empty = [stem for stem in ("Drums", "Bass", "Vocals", "Keys", "Guitar", "Synth", "Orchestra")
+             if loud_seconds(out / f"{base} ({stem}).wav") < 1.0]
+    if empty:
+        other = out / f"{base} (Other).wav"
+        merged = out / f"{base} (Other).merging.wav"
+        command = ["ffmpeg", "-v", "error", "-y", "-i", str(other)]
+        for stem in empty:
+            command += ["-i", str(out / f"{base} ({stem}).wav")]
+        command += ["-filter_complex", f"amix=inputs={len(empty) + 1}:normalize=0", "-c:a", "pcm_f32le", str(merged)]
+        if subprocess.run(command).returncode != 0:
+            fail("ffmpeg could not fold the empty stems into Other.")
+        os.replace(merged, other)
+        for stem in empty:
+            (out / f"{base} ({stem}).wav").unlink()
+        print(f"  Nothing in: {', '.join(empty)} (folded into Other)")
 
     # The untouched song goes next to its stems. "#" sorts ahead of letters and
     # digits, so it stays at the top of the folder when sorted by name.
