@@ -207,6 +207,15 @@ $steps = @(
 
 function Stop-WithError([string]$msg) { Write-Host $msg -ForegroundColor Red; exit 1 }
 
+# With no link after the command, ask for it. A pasted answer is read as plain
+# text, so a link containing "&" is safe (after the command, cmd cuts the line there).
+function Get-Link {
+    if ($arg) { return $arg }
+    $typed = (Read-Host 'Paste the link and press Enter').Trim().Trim('"')
+    if (-not $typed) { Stop-WithError 'No link given.' }
+    $typed
+}
+
 function Get-Audio([string]$url) {
     New-Item -ItemType Directory -Force -Path $cfg.audioDir | Out-Null
     # yt-dlp writes the saved file's path here, so stemdownload splits this song
@@ -301,12 +310,11 @@ function Split-Song($file) {
 }
 
 switch ($Command) {
-    'audio' { if (-not $arg) { Stop-WithError 'Usage: audiodownload <link>' }; Get-Audio $arg }
-    'video' { if (-not $arg) { Stop-WithError 'Usage: videodownload <link>' }; Get-Video $arg }
+    'audio' { Get-Audio (Get-Link) }
+    'video' { Get-Video (Get-Link) }
     'split' { Split-Song (Resolve-Song $arg) }
     'stemdownload' {
-        if (-not $arg) { Stop-WithError 'Usage: stemdownload <link>' }
-        Get-Audio $arg
+        Get-Audio (Get-Link)
         if (-not $script:LastAudio -or -not (Test-Path -LiteralPath $script:LastAudio -PathType Leaf)) {
             Stop-WithError 'The download finished but its file could not be found, so nothing was split.'
         }

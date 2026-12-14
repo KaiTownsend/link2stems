@@ -36,6 +36,19 @@ def fail(message):
     sys.exit(1)
 
 
+def ask_link():
+    """With no link after the command, ask for it. A pasted answer is read as
+    plain text, so a link containing "&" is safe (after the command, the shell
+    cuts the line there)."""
+    try:
+        link = input("Paste the link and press Return: ").strip().strip("'\"")
+    except EOFError:
+        link = ""
+    if not link:
+        fail("No link given.")
+    return link
+
+
 def load_config():
     path = HERE / "stemtools.config.json"
     if not path.is_file():
@@ -168,19 +181,13 @@ def main():
     cfg = load_config()
 
     if command == "audio":
-        if not arg:
-            fail("Usage: audiodownload <link>")
-        get_audio(cfg, arg)
+        get_audio(cfg, arg or ask_link())
     elif command == "video":
-        if not arg:
-            fail("Usage: videodownload <link>")
-        get_video(cfg, arg)
+        get_video(cfg, arg or ask_link())
     elif command == "split":
         split_song(cfg, resolve_song(cfg, arg))
     elif command == "stemdownload":
-        if not arg:
-            fail("Usage: stemdownload <link>")
-        song = get_audio(cfg, arg)
+        song = get_audio(cfg, arg or ask_link())
         if song is None or not song.is_file():
             fail("The download finished but its file could not be found, so nothing was split.")
         split_song(cfg, song)

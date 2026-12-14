@@ -29,7 +29,7 @@ stemdownload https://www.youtube.com/watch?v=VIDEO_ID
 - `stemsplit` on its own splits the song you downloaded most recently.
 - `stemsplit some words` splits the song whose name contains those words.
 - `stemsplit "C:\path\to\song.wav"` splits that exact file.
-- If a link contains `&`, put it in quotes.
+- You can also type a download command on its own and paste the link when it asks. Do that, or put the link in quotes, when the link contains `&`.
 
 Each song's stems are saved in their own folder, which opens when the split finishes.
 
