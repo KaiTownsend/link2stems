@@ -1,4 +1,4 @@
-# StemTools
+# link2stems
 
 Four commands for your terminal, on Windows and Mac:
 
@@ -14,7 +14,7 @@ Four commands for your terminal, on Windows and Mac:
 **Windows:** open **Command Prompt**, paste this line and press Enter:
 
 ```
-powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/KaiTownsend/stemtools-setup/main/windows/StemTools-Setup-Windows.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/KaiTownsend/link2stems/main/windows/StemTools-Setup-Windows.ps1 | iex"
 ```
 
 A window opens. Keep the suggested folders or choose your own, then press **Install**.
@@ -22,7 +22,7 @@ A window opens. Keep the suggested folders or choose your own, then press **Inst
 **Mac:** open **Terminal**, paste this line and press Return:
 
 ```
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/KaiTownsend/stemtools-setup/main/mac/StemTools-Setup-Mac.sh)"
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/KaiTownsend/link2stems/main/mac/StemTools-Setup-Mac.sh)"
 ```
 
 Press Return to accept each suggested folder, or type your own.
@@ -31,7 +31,7 @@ On both, wait for "All done", then open a new terminal window. The setup downloa
 
 Splitting is fastest on a Windows PC with an NVIDIA graphics card or a Mac with Apple silicon. On other computers it still works, but is much slower.
 
-To update StemTools or change its folders, run the same line again. It starts from your current folders and only downloads what is new.
+To update or change the folders, run the same line again. It starts from your current folders and only downloads what is new.
 
 ## Use
 

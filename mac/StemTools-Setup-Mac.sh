@@ -76,7 +76,7 @@ if [ "$(uname -s)" != "Darwin" ] && [ "$DRY_RUN" -eq 0 ]; then
 fi
 
 # When the setup is run straight from the web, stemtools.py is downloaded.
-RAW_BASE="https://raw.githubusercontent.com/KaiTownsend/stemtools-setup/main/mac"
+RAW_BASE="https://raw.githubusercontent.com/KaiTownsend/link2stems/main/mac"
 TOOL_SOURCE="$SCRIPT_DIR/stemtools.py"
 FETCHED_DIR=""
 if [ -z "$SCRIPT_DIR" ] || [ ! -f "$TOOL_SOURCE" ]; then

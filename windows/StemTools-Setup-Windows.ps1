@@ -14,7 +14,7 @@ Vocal Remover 6 and six separation models. Running it again updates an
 existing install.
 
 Run it straight from the web (this opens the setup window):
-  powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/KaiTownsend/stemtools-setup/main/windows/StemTools-Setup-Windows.ps1 | iex"
+  powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/KaiTownsend/link2stems/main/windows/StemTools-Setup-Windows.ps1 | iex"
 Or from a saved copy, without the window:
   powershell -ExecutionPolicy Bypass -File StemTools-Setup-Windows.ps1 -NoGui `
       -AudioDir D:\a -VideoDir D:\v -StemsDir D:\s -BinDir C:\tools
