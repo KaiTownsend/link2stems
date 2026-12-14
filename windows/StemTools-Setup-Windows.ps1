@@ -13,8 +13,8 @@ What it installs if missing: yt-dlp, ffmpeg and deno (through winget),
 Ultimate Vocal Remover 6 and five separation models (about 3 GB in total).
 Nothing needs administrator rights.
 
-Run StemTools-Setup.cmd for the window, or from a shell:
-  powershell -ExecutionPolicy Bypass -File StemTools-Setup.ps1 -NoGui `
+Run StemTools-Setup-Windows.cmd for the window, or from a shell:
+  powershell -ExecutionPolicy Bypass -File StemTools-Setup-Windows.ps1 -NoGui `
       -AudioDir D:\a -VideoDir D:\v -StemsDir D:\s -BinDir C:\tools
 Add -DryRun to see what it would do without changing anything.
 #>
