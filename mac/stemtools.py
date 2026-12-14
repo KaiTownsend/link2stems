@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """StemTools for macOS: audiodownload / videodownload / stemsplit / stemdownload.
 
-Installed by StemTools-Setup-Mac.command. Folders are read from
+Installed by StemTools-Setup-Mac.sh. Folders are read from
 stemtools.config.json beside this file. Uses only the standard library; the
 separation itself is done by Ultimate Vocal Remover 6 run from source
 (python -m uvr6.cli) in the environment this script is started with.

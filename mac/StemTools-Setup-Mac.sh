@@ -14,8 +14,8 @@
 # five separation models (about 3 GB in total). Homebrew itself must already be
 # installed. Nothing needs sudo.
 #
-# Run it by double-clicking, or in Terminal:
-#   bash StemTools-Setup-Mac.command
+# Run it in Terminal:
+#   bash StemTools-Setup-Mac.sh
 # Options:
 #   --dry-run   show what would be done without changing anything
 #   --yes       accept the default folders without asking
