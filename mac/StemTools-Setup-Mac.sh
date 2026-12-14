@@ -11,8 +11,9 @@
 #
 # Everything it needs is downloaded into its own folder: uv, deno, yt-dlp and
 # ffmpeg, the Ultimate Vocal Remover 6 source code with its own Python
-# environment, and five separation models. Nothing has to be installed
-# beforehand and nothing needs sudo.
+# environment, and six separation models. Nothing has to be installed
+# beforehand and nothing needs sudo. Running it again updates an existing
+# install: it suggests the folders already in use and only downloads what is new.
 #
 # Run it in Terminal:
 #   bash StemTools-Setup-Mac.sh
@@ -32,14 +33,16 @@ MODEL_NAMES=(
   "xlance_key_mss.ckpt"
   "xlance_gtr_mss.ckpt"
   "xlance_orch_mss.ckpt"
-  "xlance_syn_mss.ckpt"
+  "xlance_orch_mss1.ckpt"
+  "xlance_syn_mss1.ckpt"
 )
 MODEL_URLS=(
   "https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.13/model_scnet_ep_54_sdr_9.8051.ckpt"
   "https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/key_mss.pth"
   "https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/gtr_mss.pth"
   "https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/orch_mss.pth"
-  "https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/syn_mss.pth"
+  "https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/orch_mss1.pth"
+  "https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/syn_mss1.pth"
 )
 
 DRY_RUN=0
@@ -52,7 +55,7 @@ for option in "$@"; do
   esac
 done
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname -- "$0")" 2>/dev/null && pwd || true)"
 
 say()  { printf '%s\n' "$*"; }
 stop() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
@@ -62,7 +65,11 @@ have() { command -v "$1" >/dev/null 2>&1; }
 ask() {
   local prompt="$1" default="$2" answer=""
   if [ "$ASSUME_YES" -eq 0 ]; then
-    read -r -p "  $prompt [$default]: " answer || true
+    if [ -r /dev/tty ] && [ ! -t 0 ]; then
+      read -r -p "  $prompt [$default]: " answer < /dev/tty || true
+    else
+      read -r -p "  $prompt [$default]: " answer || true
+    fi
   fi
   answer="${answer:-$default}"
   printf '%s' "${answer/#\~/$HOME}"
@@ -71,17 +78,48 @@ ask() {
 if [ "$(uname -s)" != "Darwin" ] && [ "$DRY_RUN" -eq 0 ]; then
   stop "This setup is for macOS. On Windows use StemTools-Setup-Windows.cmd."
 fi
-[ -f "$SCRIPT_DIR/stemtools.py" ] || stop "stemtools.py must be in the same folder as this setup file."
+
+# stemtools.py sits beside this file in the zip download. When the setup is run
+# straight from the web (the one-line install) it is downloaded instead.
+RAW_BASE="https://raw.githubusercontent.com/KaiTownsend/stemtools-setup/main/mac"
+TOOL_SOURCE="$SCRIPT_DIR/stemtools.py"
+FETCHED_DIR=""
+if [ -z "$SCRIPT_DIR" ] || [ ! -f "$TOOL_SOURCE" ]; then
+  FETCHED_DIR="$(mktemp -d)"
+  trap 'rm -rf "$FETCHED_DIR"' EXIT
+  TOOL_SOURCE="$FETCHED_DIR/stemtools.py"
+  curl -fsSL -o "$TOOL_SOURCE" "$RAW_BASE/stemtools.py" || stop "stemtools.py is not beside this setup file and could not be downloaded."
+fi
 
 say "StemTools setup for macOS"
 [ "$DRY_RUN" -eq 1 ] && say "DRY RUN: nothing will be changed."
 say ""
+
+# Updating: when StemTools is already set up, suggest the folders it uses now.
+DEF_AUDIO="$HOME/StemTools/audio"
+DEF_VIDEO="$HOME/StemTools/video"
+DEF_STEMS="$HOME/StemTools/stems"
+DEF_BIN="$HOME/StemTools/bin"
+DEF_ENGINE="$HOME/StemTools/engine"
+# The setup saves its answers beside the commands (stemtools.setup-answers).
+OLD_BIN="$DEF_BIN"
+if have stemsplit; then OLD_BIN="$(dirname "$(command -v stemsplit)")"; fi
+if [ -f "$OLD_BIN/stemtools.setup-answers" ]; then
+  say "StemTools is already set up here: updating it."
+  # shellcheck disable=SC1090
+  . "$OLD_BIN/stemtools.setup-answers"
+  DEF_AUDIO="${SAVED_AUDIO:-$DEF_AUDIO}"
+  DEF_VIDEO="${SAVED_VIDEO:-$DEF_VIDEO}"
+  DEF_STEMS="${SAVED_STEMS:-$DEF_STEMS}"
+  DEF_ENGINE="${SAVED_ENGINE:-$DEF_ENGINE}"
+  DEF_BIN="$OLD_BIN"
+fi
 say "Where should things go? Press Return to keep the suggestion."
-AUDIO_DIR="$(ask 'Downloaded audio' "$HOME/StemTools/audio")"
-VIDEO_DIR="$(ask 'Downloaded video' "$HOME/StemTools/video")"
-STEMS_DIR="$(ask 'Stems'            "$HOME/StemTools/stems")"
-BIN_DIR="$(ask 'Commands'         "$HOME/StemTools/bin")"
-ENGINE_DIR="$(ask 'Separation engine and models (about 3 GB)' "$HOME/StemTools/engine")"
+AUDIO_DIR="$(ask 'Downloaded audio' "$DEF_AUDIO")"
+VIDEO_DIR="$(ask 'Downloaded video' "$DEF_VIDEO")"
+STEMS_DIR="$(ask 'Stems'            "$DEF_STEMS")"
+BIN_DIR="$(ask 'Commands'         "$DEF_BIN")"
+ENGINE_DIR="$(ask 'Separation engine and models (about 3 GB)' "$DEF_ENGINE")"
 
 SRC_DIR="$ENGINE_DIR/uvr6-src"
 VENV_DIR="$ENGINE_DIR/venv"
@@ -213,7 +251,9 @@ if [ "$DRY_RUN" -eq 1 ]; then
 fi
 
 mkdir -p "$AUDIO_DIR" "$VIDEO_DIR" "$STEMS_DIR" "$BIN_DIR" "$DATA_DIR"
-cp "$SCRIPT_DIR/stemtools.py" "$BIN_DIR/stemtools.py"
+cp "$TOOL_SOURCE" "$BIN_DIR/stemtools.py"
+printf 'SAVED_AUDIO=%q\nSAVED_VIDEO=%q\nSAVED_STEMS=%q\nSAVED_ENGINE=%q\n' \
+  "$AUDIO_DIR" "$VIDEO_DIR" "$STEMS_DIR" "$ENGINE_DIR" > "$BIN_DIR/stemtools.setup-answers"
 
 # Written with Python so that any character in a folder name is escaped correctly.
 AUDIO_DIR="$AUDIO_DIR" VIDEO_DIR="$VIDEO_DIR" STEMS_DIR="$STEMS_DIR" SRC_DIR="$SRC_DIR" \
@@ -275,7 +315,7 @@ if printf '%s\n' "$MODEL_LIST" | grep -q 'needs setup'; then
   say "$MODEL_LIST"
   stop "UVR does not recognise one of the models (marked 'needs setup' above). Its file may have changed upstream."
 fi
-say "  all five models recognised"
+say "  all models recognised"
 
 say ""
 say "All done. Open a NEW Terminal window and try:  stemdownload <link>"

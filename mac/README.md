@@ -34,6 +34,6 @@ stemdownload https://www.youtube.com/watch?v=VIDEO_ID
 - `stemsplit /path/to/song.wav` splits that exact file.
 - You can also type a download command on its own and paste the link when it asks. Do that, or put the link in quotes, when the link contains `&`.
 
-Each song's stems are saved in their own folder, which opens when the split finishes.
+Each song gets its own folder holding the 8 stems and a copy of the full song. The folder opens when the split finishes.
 
-To change the folders later, run the setup again.
+To update StemTools or change its folders, run the setup again. It starts from your current folders and only downloads what is new.

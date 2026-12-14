@@ -18,18 +18,22 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 AUDIO_EXT = {".wav", ".flac", ".mp3", ".m4a", ".aiff", ".aif", ".ogg", ".opus"}
 
-# The separation chain: a 4-stem model takes out Drums, Bass and Vocals, then each
-# model below pulls one instrument out of what is left. Every step keeps its
-# remainder, so the eight stems still add up to the original mix.
+# The separation chain. Every step keeps its remainder, so the eight stems still
+# add up to the original mix:
+#   1. a 4-stem model takes out Drums, Bass and Vocals
+#   2. melodic sounds that leaked into the Drums are moved back into the remainder
+#   3. Keys, then Guitar, are pulled out of the remainder
+#   4. Synth is found with the 48 kHz models: orchestra first, then synth from
+#      what is left (the other way round, the synth model takes the strings too)
+#   5. Orchestra is taken from "remainder minus Synth" with the 44.1 kHz
+#      orchestra model, which sounds clearer; whatever is left is Other
 FOUR_STEM = "4S-SCNet-XL-ZFTurbo"
-# (model, name of our stem, UVR's name for the stem, UVR's name for the remainder)
-STEPS = [
-    ("xlance_key_mss.ckpt", "Keys", "Keys", "No Keys"),
-    ("xlance_gtr_mss.ckpt", "Guitar", "Guitar", "No Guitar"),
-    ("xlance_orch_mss.ckpt", "Orchestra", "Orchestra", "No Orchestra"),
-    ("xlance_syn_mss.ckpt", "Synth", "Synthesizer", "No Synthesizer"),
-]
-
+KEYS = "xlance_key_mss.ckpt"
+GUITAR = "xlance_gtr_mss.ckpt"
+ORCHESTRA = "xlance_orch_mss.ckpt"
+ORCHESTRA_FIND = "xlance_orch_mss1.ckpt"
+SYNTH_FIND = "xlance_syn_mss1.ckpt"
+STEP_COUNT = 7
 
 def fail(message):
     print(message, file=sys.stderr)
@@ -137,6 +141,23 @@ def stem_file(folder, stem):
     return matches[0]
 
 
+def combine(first, second, out_path, subtract=False):
+    """Adds two files of the same length, or subtracts the second from the first.
+    (amix ignores the sign of a weight, so to subtract, the second file is
+    inverted first.)"""
+    if not shutil.which("ffmpeg"):
+        fail("ffmpeg was not found. Run the StemTools setup again.")
+    graph = "amix=inputs=2:normalize=0"
+    if subtract:
+        graph = "[1:a]aeval='-val(ch)':c=same[inverted];[0:a][inverted]" + graph
+    command = ["ffmpeg", "-v", "error", "-y", "-i", str(first), "-i", str(second),
+               "-filter_complex", graph,
+               "-c:a", "pcm_f32le", str(out_path)]
+    if subprocess.run(command).returncode != 0:
+        fail("ffmpeg could not combine two files.")
+    return Path(out_path)
+
+
 def split_song(cfg, song):
     if not Path(cfg["engineDir"], "uvr6").is_dir():
         fail(f"The separation engine was not found in {cfg['engineDir']}. Run the StemTools setup again.")
@@ -148,23 +169,43 @@ def split_song(cfg, song):
     def save(path, stem):
         shutil.move(str(path), str(out / f"{base} ({stem}).wav"))
 
-    total = len(STEPS) + 1
     with tempfile.TemporaryDirectory(prefix="stemsplit-") as work:
-        print(f"Splitting: {song.name}")
-        print(f"  1/{total}  Drums, Bass, Vocals", flush=True)
-        first = Path(work) / "step1"
-        run_model(cfg, FOUR_STEM, song, first)
-        for stem in ("Drums", "Bass", "Vocals"):
-            save(stem_file(first, stem), stem)
-        remainder = stem_file(first, "Other")
+        work = Path(work)
 
-        for number, (model, stem, uvr_stem, uvr_rest) in enumerate(STEPS, start=2):
-            print(f"  {number}/{total}  {stem}", flush=True)
-            folder = Path(work) / f"step{number}"
-            run_model(cfg, model, remainder, folder)
-            save(stem_file(folder, uvr_stem), stem)
-            remainder = stem_file(folder, uvr_rest)
-        save(remainder, "Other")
+        def step(number, label, model, input_path):
+            print(f"  {number}/{STEP_COUNT}  {label}", flush=True)
+            folder = work / f"step{number}"
+            run_model(cfg, model, input_path, folder)
+            return folder
+
+        print(f"Splitting: {song.name}")
+        folder = step(1, "Drums, Bass, Vocals", FOUR_STEM, song)
+        for stem in ("Bass", "Vocals"):
+            save(stem_file(folder, stem), stem)
+        drums, rest = stem_file(folder, "Drums"), stem_file(folder, "Other")
+
+        folder = step(2, "Drums clean-up", ORCHESTRA, drums)
+        save(stem_file(folder, "No Orchestra"), "Drums")
+        rest = combine(rest, stem_file(folder, "Orchestra"), work / "rest.wav")
+
+        folder = step(3, "Keys", KEYS, rest)
+        save(stem_file(folder, "Keys"), "Keys")
+        folder = step(4, "Guitar", GUITAR, stem_file(folder, "No Keys"))
+        save(stem_file(folder, "Guitar"), "Guitar")
+        rest = stem_file(folder, "No Guitar")
+
+        folder = step(5, "Synth (pass 1 of 2)", ORCHESTRA_FIND, rest)
+        folder = step(6, "Synth (pass 2 of 2)", SYNTH_FIND, stem_file(folder, "No Orchestra"))
+        synth = stem_file(folder, "Synthesizer")
+        no_synth = combine(rest, synth, work / "no-synth.wav", subtract=True)
+        save(synth, "Synth")
+
+        folder = step(7, "Orchestra", ORCHESTRA, no_synth)
+        save(stem_file(folder, "Orchestra"), "Orchestra")
+        save(stem_file(folder, "No Orchestra"), "Other")
+
+    # the untouched song goes next to its stems
+    shutil.copy2(str(song), str(out / f"{base} (Full Song){song.suffix}"))
 
     print(f"\nDone in {int(time.time() - started)} s. Stems saved to: {out}")
     if not os.environ.get("STEMSPLIT_NOOPEN"):

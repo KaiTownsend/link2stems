@@ -10,8 +10,10 @@ Sets up four commands that work from any cmd window:
   stemdownload <link>    audiodownload, then stemsplit
 
 What it installs if missing: yt-dlp, ffmpeg and deno (through winget),
-Ultimate Vocal Remover 6 and five separation models (about 3 GB in total).
-Nothing needs administrator rights.
+Ultimate Vocal Remover 6 and six separation models (about 3 GB in total).
+Nothing needs administrator rights. Running it again updates an existing
+install: it starts from the folders already in use and only downloads what
+is new.
 
 Run StemTools-Setup-Windows.cmd for the window, or from a shell:
   powershell -ExecutionPolicy Bypass -File StemTools-Setup-Windows.ps1 -NoGui `
@@ -42,8 +44,26 @@ $Models = [ordered]@{
     'xlance_key_mss.ckpt'               = 'https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/key_mss.pth'
     'xlance_gtr_mss.ckpt'               = 'https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/gtr_mss.pth'
     'xlance_orch_mss.ckpt'              = 'https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/orch_mss.pth'
-    'xlance_syn_mss.ckpt'               = 'https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/syn_mss.pth'
+    'xlance_orch_mss1.ckpt'             = 'https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/orch_mss1.pth'
+    'xlance_syn_mss1.ckpt'              = 'https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/syn_mss1.pth'
 }
+
+# Updating: when StemTools is already set up on this PC, start from its folders
+# (anything given on the command line still wins).
+$script:Updating = $false
+try {
+    $existing = Get-Command 'stemsplit.cmd' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($existing) {
+        $oldBin = Split-Path -Parent $existing.Source
+        $old = Get-Content -LiteralPath (Join-Path $oldBin 'stemtools.config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (-not $PSBoundParameters.ContainsKey('AudioDir') -and $old.audioDir) { $AudioDir = $old.audioDir }
+        if (-not $PSBoundParameters.ContainsKey('VideoDir') -and $old.videoDir) { $VideoDir = $old.videoDir }
+        if (-not $PSBoundParameters.ContainsKey('StemsDir') -and $old.stemsDir) { $StemsDir = $old.stemsDir }
+        if (-not $PSBoundParameters.ContainsKey('BinDir')) { $BinDir = $oldBin }
+        $script:Updating = $true
+    }
+}
+catch { $script:Updating = $false }
 
 # ----------------------------------------------------------------- helpers ---
 $script:LogBox = $null
@@ -194,16 +214,23 @@ $cfg = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'stemtools.config.json'
 $arg = (($Rest -join ' ').Trim()).Trim('"')
 $audioExt = '.wav', '.flac', '.mp3', '.m4a', '.aiff', '.aif', '.ogg', '.opus'
 
-# The separation chain: a 4-stem model takes out Drums, Bass and Vocals, then each
-# model below pulls one instrument out of what is left. Every step keeps its
-# remainder, so the eight stems still add up to the original mix.
-$fourStem = '4S-SCNet-XL-ZFTurbo'
-$steps = @(
-    @{ Model = 'xlance_key_mss.ckpt';  Stem = 'Keys';      UvrStem = 'Keys';        UvrRest = 'No Keys' },
-    @{ Model = 'xlance_gtr_mss.ckpt';  Stem = 'Guitar';    UvrStem = 'Guitar';      UvrRest = 'No Guitar' },
-    @{ Model = 'xlance_orch_mss.ckpt'; Stem = 'Orchestra'; UvrStem = 'Orchestra';   UvrRest = 'No Orchestra' },
-    @{ Model = 'xlance_syn_mss.ckpt';  Stem = 'Synth';     UvrStem = 'Synthesizer'; UvrRest = 'No Synthesizer' }
-)
+# The separation chain. Every step keeps its remainder, so the eight stems still
+# add up to the original mix:
+#   1. a 4-stem model takes out Drums, Bass and Vocals
+#   2. melodic sounds that leaked into the Drums are moved back into the remainder
+#   3. Keys, then Guitar, are pulled out of the remainder
+#   4. Synth is found with the 48 kHz models: orchestra first, then synth from
+#      what is left (the other way round, the synth model takes the strings too)
+#   5. Orchestra is taken from "remainder minus Synth" with the 44.1 kHz
+#      orchestra model, which sounds clearer; whatever is left is Other
+$models = @{
+    FourStem      = '4S-SCNet-XL-ZFTurbo'
+    Keys          = 'xlance_key_mss.ckpt'
+    Guitar        = 'xlance_gtr_mss.ckpt'
+    Orchestra     = 'xlance_orch_mss.ckpt'
+    OrchestraFind = 'xlance_orch_mss1.ckpt'
+    SynthFind     = 'xlance_syn_mss1.ckpt'
+}
 
 function Stop-WithError([string]$msg) { Write-Host $msg -ForegroundColor Red; exit 1 }
 
@@ -260,6 +287,7 @@ function Resolve-Song([string]$query) {
 function Split-Song($file) {
     $uvr = $cfg.uvrCli
     if (-not (Test-Path -LiteralPath $uvr)) { Stop-WithError "UVR was not found at: $uvr" }
+    if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { Stop-WithError 'ffmpeg was not found. Run the StemTools setup again.' }
 
     $base = $file.BaseName
     $out  = Join-Path $cfg.stemsDir $base
@@ -281,27 +309,53 @@ function Split-Song($file) {
         Move-Item -LiteralPath $fileItem.FullName -Destination (Join-Path $out "$base ($stem).wav") -Force
     }
 
-    try {
-        $total = $steps.Count + 1
-        Write-Host "Splitting: $($file.Name)"
-        Write-Host "  1/$total  Drums, Bass, Vocals"
-        $d0 = Join-Path $work 'step1'
-        Invoke-Model $fourStem $file.FullName $d0
-        foreach ($s in 'Drums', 'Bass', 'Vocals') { Save-Stem (Get-StemFile $d0 $s) $s }
-        $remainder = Get-StemFile $d0 'Other'
+    # Adds two files of the same length, or subtracts the second from the first.
+    # (amix ignores the sign of a weight, so to subtract, the second file is inverted first.)
+    function Merge-Audio($first, $second, [bool]$subtract, $outPath) {
+        $graph = 'amix=inputs=2:normalize=0'
+        if ($subtract) { $graph = "[1:a]aeval='-val(ch)':c=same[inverted];[0:a][inverted]$graph" }
+        & ffmpeg -v error -y -i $first -i $second -filter_complex $graph -c:a pcm_f32le $outPath
+        if ($LASTEXITCODE -ne 0) { Stop-WithError 'ffmpeg could not combine two files.' }
+        Get-Item -LiteralPath $outPath
+    }
+    function Invoke-Step($number, $label, $model, $inputPath) {
+        Write-Host "  $number/7  $label"
+        $dir = Join-Path $work "step$number"
+        Invoke-Model $model $inputPath $dir
+        $dir
+    }
 
-        $i = 2
-        foreach ($step in $steps) {
-            Write-Host "  $i/$total  $($step.Stem)"
-            $dir = Join-Path $work "step$i"
-            Invoke-Model $step.Model $remainder.FullName $dir
-            Save-Stem (Get-StemFile $dir $step.UvrStem) $step.Stem
-            $remainder = Get-StemFile $dir $step.UvrRest
-            $i++
-        }
-        Save-Stem $remainder 'Other'
+    try {
+        Write-Host "Splitting: $($file.Name)"
+        $d = Invoke-Step 1 'Drums, Bass, Vocals' $models.FourStem $file.FullName
+        foreach ($s in 'Bass', 'Vocals') { Save-Stem (Get-StemFile $d $s) $s }
+        $drums = Get-StemFile $d 'Drums'
+        $rest  = Get-StemFile $d 'Other'
+
+        $d = Invoke-Step 2 'Drums clean-up' $models.Orchestra $drums.FullName
+        Save-Stem (Get-StemFile $d 'No Orchestra') 'Drums'
+        $rest = Merge-Audio $rest.FullName (Get-StemFile $d 'Orchestra').FullName $false (Join-Path $work 'rest.wav')
+
+        $d = Invoke-Step 3 'Keys' $models.Keys $rest.FullName
+        Save-Stem (Get-StemFile $d 'Keys') 'Keys'
+        $d = Invoke-Step 4 'Guitar' $models.Guitar (Get-StemFile $d 'No Keys').FullName
+        Save-Stem (Get-StemFile $d 'Guitar') 'Guitar'
+        $rest = Get-StemFile $d 'No Guitar'
+
+        $d = Invoke-Step 5 'Synth (pass 1 of 2)' $models.OrchestraFind $rest.FullName
+        $d = Invoke-Step 6 'Synth (pass 2 of 2)' $models.SynthFind (Get-StemFile $d 'No Orchestra').FullName
+        $synth = Get-StemFile $d 'Synthesizer'
+        $noSynth = Merge-Audio $rest.FullName $synth.FullName $true (Join-Path $work 'no-synth.wav')
+        Save-Stem $synth 'Synth'
+
+        $d = Invoke-Step 7 'Orchestra' $models.Orchestra $noSynth.FullName
+        Save-Stem (Get-StemFile $d 'Orchestra') 'Orchestra'
+        Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
     }
     finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+
+    # the untouched song goes next to its stems
+    Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $out "$base (Full Song)$($file.Extension)") -Force
 
     $secs = [int]((Get-Date) - $started).TotalSeconds
     Write-Host ''
@@ -351,6 +405,7 @@ function Write-Commands([string]$cli) {
 # ------------------------------------------------------------------- setup ---
 function Invoke-Setup {
     if ($DryRun) { Write-Log 'DRY RUN: nothing will be changed.' }
+    if ($script:Updating) { Write-Log 'StemTools is already set up here: updating it.' }
     Write-Log "Folders"
     Write-Log "  audio    $AudioDir"
     Write-Log "  video    $VideoDir"
@@ -360,8 +415,9 @@ function Invoke-Setup {
     Write-Log "Download tools"
     Install-WingetTool 'yt-dlp' 'yt-dlp.yt-dlp'
     Install-WingetTool 'ffmpeg' 'Gyan.FFmpeg'
-    # yt-dlp needs a JavaScript runtime for YouTube; Node.js also counts.
-    if (Test-Tool 'node') { Write-Log '  JavaScript runtime: Node.js found' } else { Install-WingetTool 'deno' 'DenoLand.Deno' }
+    # yt-dlp needs a JavaScript runtime for YouTube, and deno is the one it uses
+    # without extra options (Node.js alone leaves it warning about missing formats).
+    Install-WingetTool 'deno' 'DenoLand.Deno'
 
     Write-Log "Stem separator"
     $cli = Install-Uvr
@@ -446,7 +502,7 @@ function New-SetupForm {
     $install = New-Object System.Windows.Forms.Button
     $install.Location = New-Object System.Drawing.Point(434, 480)
     $install.Size = New-Object System.Drawing.Size(92, 28)
-    $install.Text = 'Install'
+    $install.Text = if ($script:Updating) { 'Update' } else { 'Install' }
     $form.Controls.Add($install)
     $form.AcceptButton = $install
 
