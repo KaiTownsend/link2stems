@@ -9,10 +9,10 @@
 #                          Guitar, Orchestra, Synth, Other)
 #   stemdownload <link>    audiodownload, then stemsplit
 #
-# What it installs if missing: yt-dlp, ffmpeg, deno and uv (through Homebrew),
-# the Ultimate Vocal Remover 6 source code with its own Python environment, and
-# five separation models (about 3 GB in total). Homebrew itself must already be
-# installed. Nothing needs sudo.
+# Everything it needs is downloaded into its own folder: uv, deno, yt-dlp and
+# ffmpeg, the Ultimate Vocal Remover 6 source code with its own Python
+# environment, and five separation models. Nothing has to be installed
+# beforehand and nothing needs sudo.
 #
 # Run it in Terminal:
 #   bash StemTools-Setup-Mac.sh
@@ -88,6 +88,14 @@ VENV_DIR="$ENGINE_DIR/venv"
 MODELS_DIR="$ENGINE_DIR/models"
 DATA_DIR="$ENGINE_DIR/user-data"
 PYTHON="$VENV_DIR/bin/python"
+TOOLS_DIR="$ENGINE_DIR/tools"
+
+case "$(uname -m)" in
+  arm64|aarch64) ARCH="aarch64" ;;   # Apple Silicon
+  *)             ARCH="x86_64"  ;;   # Intel
+esac
+UV_URL="https://github.com/astral-sh/uv/releases/latest/download/uv-${ARCH}-apple-darwin.tar.gz"
+DENO_URL="https://github.com/denoland/deno/releases/latest/download/deno-${ARCH}-apple-darwin.zip"
 
 say ""
 say "Folders"
@@ -97,33 +105,37 @@ say "  stems    $STEMS_DIR"
 say "  commands $BIN_DIR"
 say "  engine   $ENGINE_DIR"
 
-# ---------------------------------------------------------------- Homebrew ---
+# ------------------------------------------------------------------- tools ---
+# Each tool is downloaded straight from its publisher into the engine folder,
+# so nothing (Homebrew, Xcode tools) has to be installed beforehand. The
+# commands put this folder on their own PATH; the rest of the Mac is untouched.
 say ""
-say "Download tools"
-if ! have brew; then
-  for candidate in /opt/homebrew/bin/brew /usr/local/bin/brew; do
-    if [ -x "$candidate" ]; then eval "$("$candidate" shellenv)"; break; fi
-  done
-fi
-if ! have brew; then
-  if [ "$DRY_RUN" -eq 1 ]; then
-    say "  Homebrew: MISSING (the real setup would stop here and ask you to install it)"
-  else
-    stop "Homebrew is needed and was not found. Install it from https://brew.sh, then run this setup again."
-  fi
+say "Tools"
+export PATH="$TOOLS_DIR:$PATH"
+
+if have uv; then
+  say "  uv: already there"
+elif [ "$DRY_RUN" -eq 1 ]; then
+  say "  uv: MISSING, would download $UV_URL"
+else
+  say "  uv: downloading ..."
+  mkdir -p "$TOOLS_DIR"
+  curl -L --fail -sS "$UV_URL" | tar -xz -C "$TOOLS_DIR" --strip-components=1
+  have uv || stop "uv did not unpack as expected."
 fi
 
-for tool in yt-dlp ffmpeg deno uv; do
-  if have "$tool"; then
-    say "  $tool: already installed"
-  elif [ "$DRY_RUN" -eq 1 ]; then
-    say "  $tool: MISSING, would run: brew install $tool"
-  else
-    say "  $tool: installing ..."
-    brew install "$tool"
-    have "$tool" || stop "$tool was still not found after 'brew install $tool'."
-  fi
-done
+if have deno; then
+  say "  deno: already there"
+elif [ "$DRY_RUN" -eq 1 ]; then
+  say "  deno: MISSING, would download $DENO_URL"
+else
+  say "  deno: downloading ..."
+  mkdir -p "$TOOLS_DIR"
+  curl -L --fail -sS -o "$TOOLS_DIR/deno.zip" "$DENO_URL"
+  unzip -o -q "$TOOLS_DIR/deno.zip" -d "$TOOLS_DIR"
+  rm -f "$TOOLS_DIR/deno.zip"
+  have deno || stop "deno did not unpack as expected."
+fi
 
 # --------------------------------------------------------- separation engine ---
 say ""
@@ -149,6 +161,29 @@ else
   say "  Python environment: creating (downloads about 1.5 GB) ..."
   uv venv --python "$PYTHON_VERSION" "$VENV_DIR"
   uv pip install --python "$PYTHON" -r "$SRC_DIR/requirements/base.txt" -r "$SRC_DIR/requirements/macos.txt"
+fi
+
+# yt-dlp and ffmpeg are installed into the same Python environment and linked
+# into the tools folder.
+if [ -x "$TOOLS_DIR/yt-dlp" ] && "$PYTHON" -c "import yt_dlp" >/dev/null 2>&1; then
+  say "  yt-dlp: already there"
+elif [ "$DRY_RUN" -eq 1 ]; then
+  say "  yt-dlp: MISSING, would install it into the Python environment"
+else
+  say "  yt-dlp: installing ..."
+  uv pip install --python "$PYTHON" "yt-dlp[default]"
+  ln -sf "$VENV_DIR/bin/yt-dlp" "$TOOLS_DIR/yt-dlp"
+fi
+
+if have ffmpeg; then
+  say "  ffmpeg: already there"
+elif [ "$DRY_RUN" -eq 1 ]; then
+  say "  ffmpeg: MISSING, would install it into the Python environment"
+else
+  say "  ffmpeg: installing ..."
+  uv pip install --python "$PYTHON" imageio-ffmpeg
+  ln -sf "$("$PYTHON" -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" "$TOOLS_DIR/ffmpeg"
+  have ffmpeg || stop "ffmpeg was not found after installing it."
 fi
 
 for i in "${!MODEL_NAMES[@]}"; do
@@ -201,6 +236,7 @@ write_command() {   # write_command <command name> <stemtools.py subcommand>
   local file="$BIN_DIR/$1"
   {
     printf '#!/bin/bash\n'
+    printf 'export PATH=%q:"$PATH"\n' "$TOOLS_DIR"
     printf 'exec %q %q %q "$@"\n' "$PYTHON" "$BIN_DIR/stemtools.py" "$2"
   } > "$file"
   chmod +x "$file"

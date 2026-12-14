@@ -11,8 +11,6 @@ Adds four commands to Terminal:
 
 ## Install
 
-You need [Homebrew](https://brew.sh) installed first.
-
 1. Unzip the download so the `StemTools-Setup-Mac` folder is in your Downloads folder.
 2. Open **Terminal**, paste this line and press Return:
 
@@ -23,7 +21,7 @@ You need [Homebrew](https://brew.sh) installed first.
 3. Press Return to accept each suggested folder, or type your own.
 4. Wait for "All done", then open a new Terminal window.
 
-The setup downloads several GB. It never asks for your password.
+Nothing else needs to be installed first: the setup downloads everything it needs (several GB) into its own folder. It never asks for your password.
 
 ## Use
 
