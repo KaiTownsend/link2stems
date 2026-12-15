@@ -162,13 +162,13 @@ def skip_silence(song, folder):
     """Returns a copy of the song without the silence at its start, or the song
     itself when it has none."""
     probe = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-t", "120", "-i", str(song),
-                            "-af", "silencedetect=noise=-50dB:d=0.05", "-f", "null", "-"],
+                            "-af", "silencedetect=noise=-35dB:d=0.02", "-f", "null", "-"],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     text = probe.stdout.decode("utf-8", "replace")
     found = re.search(r"silence_start: (-?[\d.]+)[\s\S]*?silence_end: ([\d.]+)", text)
     if not found or float(found.group(1)) > 0.01 or float(found.group(2)) <= 0.03:
         return song
-    skip = f"{float(found.group(2)) - 0.01:.3f}"
+    skip = f"{float(found.group(2)):.3f}"
     codec = re.search(r"Audio: (pcm_\w+)", text)
     folder.mkdir(parents=True, exist_ok=True)
     trimmed = folder / f"{song.stem}.wav"

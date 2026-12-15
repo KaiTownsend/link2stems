@@ -329,10 +329,10 @@ function Split-Song($file) {
         # so the stems and the full song all start together where the music starts.
         $source = $file
         if ($skipEmpty) {
-            $text = (& ffmpeg -hide_banner -nostats -t 120 -i $file.FullName -af 'silencedetect=noise=-50dB:d=0.05' -f null - 2>&1 | Out-String)
+            $text = (& ffmpeg -hide_banner -nostats -t 120 -i $file.FullName -af 'silencedetect=noise=-35dB:d=0.02' -f null - 2>&1 | Out-String)
             $m = [regex]::Match($text, 'silence_start: (-?[\d.]+)[\s\S]*?silence_end: ([\d.]+)')
             if ($m.Success -and [double]$m.Groups[1].Value -le 0.01 -and [double]$m.Groups[2].Value -gt 0.03) {
-                $skip = ([double]$m.Groups[2].Value - 0.01).ToString('0.###', [Globalization.CultureInfo]::InvariantCulture)
+                $skip = ([double]$m.Groups[2].Value).ToString('0.###', [Globalization.CultureInfo]::InvariantCulture)
                 $codec = 'pcm_f32le'
                 $c = [regex]::Match($text, 'Audio: (pcm_\w+)')
                 if ($c.Success) { $codec = $c.Groups[1].Value }
