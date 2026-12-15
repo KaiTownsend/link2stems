@@ -179,7 +179,7 @@ def skip_silence(song, folder):
     return trimmed
 
 
-def split_song(cfg, song, synth_first=False, skip_empty=False):
+def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False):
     if not Path(cfg["engineDir"], "uvr6").is_dir():
         fail(f"The separation engine was not found in {cfg['engineDir']}. Run the StemTools setup again.")
     base = song.stem
@@ -208,9 +208,16 @@ def split_song(cfg, song, synth_first=False, skip_empty=False):
         shutil.copy2(str(source), str(out / f"# Full Song - {base}{source.suffix}"))
 
         folder = step(1, "Drums, Bass, Vocals", FOUR_STEM, source)
-        for stem in ("Bass", "Vocals"):
-            save(stem_file(folder, stem), stem)
+        save(stem_file(folder, "Bass"), "Bass")
         drums, rest = stem_file(folder, "Drums"), stem_file(folder, "Other")
+        # --novocal: what the model took for a voice goes back in with the instruments.
+        if no_vocal:
+            rest = combine(rest, stem_file(folder, "Vocals"), work / "with-vocals.wav")
+            old = out / f"{base} (Vocals).wav"
+            if old.exists():
+                old.unlink()
+        else:
+            save(stem_file(folder, "Vocals"), "Vocals")
 
         folder = step(2, "Drums clean-up", ORCHESTRA, drums)
         save(stem_file(folder, "No Orchestra"), "Drums")
@@ -238,7 +245,7 @@ def split_song(cfg, song, synth_first=False, skip_empty=False):
 
     # A stem above -30 dB for less than a second in total is folded into Other.
     empty = [stem for stem in ("Drums", "Bass", "Vocals", "Keys", "Guitar", "Synth", "Orchestra")
-             if loud_seconds(out / f"{base} ({stem}).wav") < 1.0]
+             if (out / f"{base} ({stem}).wav").exists() and loud_seconds(out / f"{base} ({stem}).wav") < 1.0]
     if empty:
         other = out / f"{base} (Other).wav"
         merged = out / f"{base} (Other).merging.wav"
@@ -267,7 +274,8 @@ def main():
     words = sys.argv[2:]
     synth_first = "--synth" in words
     skip_empty = "--skipempty" in words
-    arg = " ".join(word for word in words if word not in ("--synth", "--skipempty")).strip().strip('"')
+    no_vocal = "--novocal" in words
+    arg = " ".join(word for word in words if word not in ("--synth", "--skipempty", "--novocal")).strip().strip('"')
     cfg = load_config()
 
     if command == "audio":
@@ -275,12 +283,12 @@ def main():
     elif command == "video":
         get_video(cfg, arg or ask_link())
     elif command == "split":
-        split_song(cfg, resolve_song(cfg, arg), synth_first, skip_empty)
+        split_song(cfg, resolve_song(cfg, arg), synth_first, skip_empty, no_vocal)
     elif command == "stemdownload":
         song = get_audio(cfg, arg or ask_link())
         if song is None or not song.is_file():
             fail("The download finished but its file could not be found, so nothing was split.")
-        split_song(cfg, song, synth_first, skip_empty)
+        split_song(cfg, song, synth_first, skip_empty, no_vocal)
     else:
         fail("Commands: audiodownload, videodownload, stemsplit, stemdownload")
 

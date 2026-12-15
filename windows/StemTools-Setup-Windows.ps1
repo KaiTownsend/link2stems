@@ -210,7 +210,8 @@ param([string]$Command, [Parameter(ValueFromRemainingArguments = $true)][string[
 $cfg = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'stemtools.config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $synthFirst = @($Rest) -contains '--synth'
 $skipEmpty  = @($Rest) -contains '--skipempty'
-$Rest = @($Rest | Where-Object { $_ -notin '--synth', '--skipempty' })
+$noVocal    = @($Rest) -contains '--novocal'
+$Rest = @($Rest | Where-Object { $_ -notin '--synth', '--skipempty', '--novocal' })
 $arg = (($Rest -join ' ').Trim()).Trim('"')
 $audioExt = '.wav', '.flac', '.mp3', '.m4a', '.aiff', '.aif', '.ogg', '.opus'
 
@@ -349,9 +350,15 @@ function Split-Song($file) {
         Copy-Item -LiteralPath $source.FullName -Destination (Join-Path $out "# Full Song - $base$($source.Extension)") -Force
 
         $d = Invoke-Step 1 'Drums, Bass, Vocals' $models.FourStem $source.FullName
-        foreach ($s in 'Bass', 'Vocals') { Save-Stem (Get-StemFile $d $s) $s }
+        Save-Stem (Get-StemFile $d 'Bass') 'Bass'
         $drums = Get-StemFile $d 'Drums'
         $rest  = Get-StemFile $d 'Other'
+        # --novocal: what the model took for a voice goes back in with the instruments.
+        if ($noVocal) {
+            $rest = Merge-Audio $rest.FullName (Get-StemFile $d 'Vocals').FullName $false (Join-Path $work 'with-vocals.wav')
+            Remove-Item -LiteralPath (Join-Path $out "$base (Vocals).wav") -Force -ErrorAction SilentlyContinue
+        }
+        else { Save-Stem (Get-StemFile $d 'Vocals') 'Vocals' }
 
         $d = Invoke-Step 2 'Drums clean-up' $models.Orchestra $drums.FullName
         Save-Stem (Get-StemFile $d 'No Orchestra') 'Drums'
@@ -393,6 +400,7 @@ function Split-Song($file) {
     }
     $empty = @()
     foreach ($stem in 'Drums', 'Bass', 'Vocals', 'Keys', 'Guitar', 'Synth', 'Orchestra') {
+        if (-not (Test-Path -LiteralPath (Join-Path $out "$base ($stem).wav"))) { continue }
         if ((Get-LoudSeconds (Join-Path $out "$base ($stem).wav")) -lt 1.0) { $empty += $stem }
     }
     if ($empty.Count -gt 0) {

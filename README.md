@@ -67,7 +67,15 @@ Add `--skipempty` to `stemsplit` or `stemdownload` to cut the silence before the
 stemdownload https://www.youtube.com/watch?v=VIDEO_ID --skipempty
 ```
 
-It can be combined with `--synth`.
+### Instrumental songs: `--novocal`
+
+Add `--novocal` to `stemsplit` or `stemdownload` when a song has no singing. No Vocals stem is made, and anything the splitter would have mistaken for a voice stays with the instruments:
+
+```
+stemdownload https://www.youtube.com/watch?v=VIDEO_ID --novocal
+```
+
+The three options can be combined.
 
 ## Credits
 
