@@ -158,7 +158,28 @@ def loud_seconds(path):
     return total - sum(float(x) for x in re.findall(r"silence_duration: ([\d.]+)", text))
 
 
-def split_song(cfg, song, synth_first=False):
+def skip_silence(song, folder):
+    """Returns a copy of the song without the silence at its start, or the song
+    itself when it has none."""
+    probe = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-t", "120", "-i", str(song),
+                            "-af", "silencedetect=noise=-50dB:d=0.05", "-f", "null", "-"],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    text = probe.stdout.decode("utf-8", "replace")
+    found = re.search(r"silence_start: (-?[\d.]+)[\s\S]*?silence_end: ([\d.]+)", text)
+    if not found or float(found.group(1)) > 0.01 or float(found.group(2)) <= 0.03:
+        return song
+    skip = f"{float(found.group(2)) - 0.01:.3f}"
+    codec = re.search(r"Audio: (pcm_\w+)", text)
+    folder.mkdir(parents=True, exist_ok=True)
+    trimmed = folder / f"{song.stem}.wav"
+    if subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(song), "-ss", skip,
+                       "-c:a", codec.group(1) if codec else "pcm_f32le", str(trimmed)]).returncode != 0:
+        fail("ffmpeg could not cut the silence from the start.")
+    print(f"  Skipped {skip} s of silence at the start")
+    return trimmed
+
+
+def split_song(cfg, song, synth_first=False, skip_empty=False):
     if not Path(cfg["engineDir"], "uvr6").is_dir():
         fail(f"The separation engine was not found in {cfg['engineDir']}. Run the StemTools setup again.")
     base = song.stem
@@ -180,7 +201,13 @@ def split_song(cfg, song, synth_first=False):
 
         step_count = 6 if synth_first else 7
         print(f"Splitting (synth first): {song.name}" if synth_first else f"Splitting: {song.name}")
-        folder = step(1, "Drums, Bass, Vocals", FOUR_STEM, song)
+        # --skipempty: silence at the start is cut from the song before it is split,
+        # so the stems and the full song all start together where the music starts.
+        source = skip_silence(song, work / "trimmed") if skip_empty else song
+        # "#" sorts to the top of the folder.
+        shutil.copy2(str(source), str(out / f"# Full Song - {base}{source.suffix}"))
+
+        folder = step(1, "Drums, Bass, Vocals", FOUR_STEM, source)
         for stem in ("Bass", "Vocals"):
             save(stem_file(folder, stem), stem)
         drums, rest = stem_file(folder, "Drums"), stem_file(folder, "Other")
@@ -226,9 +253,6 @@ def split_song(cfg, song, synth_first=False):
             (out / f"{base} ({stem}).wav").unlink()
         print(f"  Nothing in: {', '.join(empty)} (folded into Other)")
 
-    # "#" sorts to the top of the folder.
-    shutil.copy2(str(song), str(out / f"# Full Song - {base}{song.suffix}"))
-
     print(f"\nDone in {int(time.time() - started)} s. Stems saved to: {out}")
     if not os.environ.get("STEMSPLIT_NOOPEN"):
         opener = {"darwin": "open", "win32": "explorer"}.get(sys.platform)
@@ -242,7 +266,8 @@ def main():
     command = sys.argv[1]
     words = sys.argv[2:]
     synth_first = "--synth" in words
-    arg = " ".join(word for word in words if word != "--synth").strip().strip('"')
+    skip_empty = "--skipempty" in words
+    arg = " ".join(word for word in words if word not in ("--synth", "--skipempty")).strip().strip('"')
     cfg = load_config()
 
     if command == "audio":
@@ -250,12 +275,12 @@ def main():
     elif command == "video":
         get_video(cfg, arg or ask_link())
     elif command == "split":
-        split_song(cfg, resolve_song(cfg, arg), synth_first)
+        split_song(cfg, resolve_song(cfg, arg), synth_first, skip_empty)
     elif command == "stemdownload":
         song = get_audio(cfg, arg or ask_link())
         if song is None or not song.is_file():
             fail("The download finished but its file could not be found, so nothing was split.")
-        split_song(cfg, song, synth_first)
+        split_song(cfg, song, synth_first, skip_empty)
     else:
         fail("Commands: audiodownload, videodownload, stemsplit, stemdownload")
 

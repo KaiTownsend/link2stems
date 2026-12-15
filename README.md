@@ -59,6 +59,16 @@ Leave it off for everything else. Without it, the orchestra is found first, whic
 
 Expect some tracks to bleed into each other regardless: especially Orchestra/Synth tracks.
 
+### Skipping silence at the start: `--skipempty`
+
+Add `--skipempty` to `stemsplit` or `stemdownload` to cut the silence before the music begins. The stems and the full song are all cut by the same amount, so they still line up:
+
+```
+stemdownload https://www.youtube.com/watch?v=VIDEO_ID --skipempty
+```
+
+It can be combined with `--synth`.
+
 ## Credits
 
 This repository contains only setup and wrapper scripts. They download and use [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](https://ffmpeg.org), [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui), the SCNet XL model from [Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training) and the [xlance MSR](https://huggingface.co/chenxie95/xlance-msr-ckpt) models, each under its own licence.

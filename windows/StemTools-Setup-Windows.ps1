@@ -209,7 +209,8 @@ param([string]$Command, [Parameter(ValueFromRemainingArguments = $true)][string[
 
 $cfg = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'stemtools.config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $synthFirst = @($Rest) -contains '--synth'
-$Rest = @($Rest | Where-Object { $_ -ne '--synth' })
+$skipEmpty  = @($Rest) -contains '--skipempty'
+$Rest = @($Rest | Where-Object { $_ -notin '--synth', '--skipempty' })
 $arg = (($Rest -join ' ').Trim()).Trim('"')
 $audioExt = '.wav', '.flac', '.mp3', '.m4a', '.aiff', '.aif', '.ogg', '.opus'
 
@@ -282,6 +283,11 @@ function Split-Song($file) {
 
     $base = $file.BaseName
     $out  = Join-Path $cfg.stemsDir $base
+    # A stem from an earlier split that another program has open cannot be replaced.
+    foreach ($old in @(Get-ChildItem -LiteralPath $out -File -Filter '*.wav' -ErrorAction SilentlyContinue)) {
+        try { $old.Open('Open', 'ReadWrite', 'None').Dispose() }
+        catch { Stop-WithError "'$($old.Name)' is open in another program (Ableton, for example). Close it there, then run this again." }
+    }
     $work = Join-Path $env:TEMP ('stemsplit-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path $work, $out | Out-Null
     $started = Get-Date
@@ -319,7 +325,30 @@ function Split-Song($file) {
     if ($synthFirst) { $stepCount = 6 }
     try {
         if ($synthFirst) { Write-Host "Splitting (synth first): $($file.Name)" } else { Write-Host "Splitting: $($file.Name)" }
-        $d = Invoke-Step 1 'Drums, Bass, Vocals' $models.FourStem $file.FullName
+        # --skipempty: silence at the start is cut from the song before it is split,
+        # so the stems and the full song all start together where the music starts.
+        $source = $file
+        if ($skipEmpty) {
+            $text = (& ffmpeg -hide_banner -nostats -t 120 -i $file.FullName -af 'silencedetect=noise=-50dB:d=0.05' -f null - 2>&1 | Out-String)
+            $m = [regex]::Match($text, 'silence_start: (-?[\d.]+)[\s\S]*?silence_end: ([\d.]+)')
+            if ($m.Success -and [double]$m.Groups[1].Value -le 0.01 -and [double]$m.Groups[2].Value -gt 0.03) {
+                $skip = ([double]$m.Groups[2].Value - 0.01).ToString('0.###', [Globalization.CultureInfo]::InvariantCulture)
+                $codec = 'pcm_f32le'
+                $c = [regex]::Match($text, 'Audio: (pcm_\w+)')
+                if ($c.Success) { $codec = $c.Groups[1].Value }
+                $trimDir = Join-Path $work 'trimmed'
+                New-Item -ItemType Directory -Force -Path $trimDir | Out-Null
+                $trimmed = Join-Path $trimDir "$base.wav"
+                & ffmpeg -v error -y -i $file.FullName -ss $skip -c:a $codec $trimmed
+                if ($LASTEXITCODE -ne 0) { Stop-WithError 'ffmpeg could not cut the silence from the start.' }
+                $source = Get-Item -LiteralPath $trimmed
+                Write-Host "  Skipped $skip s of silence at the start"
+            }
+        }
+        # "#" sorts to the top of the folder.
+        Copy-Item -LiteralPath $source.FullName -Destination (Join-Path $out "# Full Song - $base$($source.Extension)") -Force
+
+        $d = Invoke-Step 1 'Drums, Bass, Vocals' $models.FourStem $source.FullName
         foreach ($s in 'Bass', 'Vocals') { Save-Stem (Get-StemFile $d $s) $s }
         $drums = Get-StemFile $d 'Drums'
         $rest  = Get-StemFile $d 'Other'
@@ -381,8 +410,6 @@ function Split-Song($file) {
         Write-Host "  Nothing in: $($empty -join ', ') (folded into Other)"
     }
 
-    # "#" sorts to the top of the folder.
-    Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $out "# Full Song - $base$($file.Extension)") -Force
 
     $secs = [int]((Get-Date) - $started).TotalSeconds
     Write-Host ''
