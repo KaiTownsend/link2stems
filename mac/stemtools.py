@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """StemTools for macOS: audiodownload / videodownload / stemsplit / stemdownload."""
+import hashlib
 import json
 import os
 import re
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -121,6 +123,39 @@ def run_model(cfg, model, input_path, out_dir):
         fail(f"Model '{model}' failed:\n" + "\n".join(tail))
 
 
+SECTION_MODEL = "mvsep_mega_model_bs_roformer_53_stems_v1.ckpt"
+SECTION_CONFIG = "mvsep_mega_model_bs_roformer_53_stems.yaml"
+SECTION_SOURCE = "https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.21"
+
+
+def get_section_model(cfg):
+    """--orchsplit: the model that splits the Orchestra is large, so it is
+    downloaded the first time it is asked for."""
+    folder = Path(cfg["modelsDir"]) / "MDX_Net_Models"
+    data = folder / "model_data"
+    (data / "mdx_c_configs").mkdir(parents=True, exist_ok=True)
+    config, model = data / "mdx_c_configs" / SECTION_CONFIG, folder / SECTION_MODEL
+    try:
+        if not config.is_file():
+            urllib.request.urlretrieve(f"{SECTION_SOURCE}/{SECTION_CONFIG}", str(config))
+        if not model.is_file():
+            print("Downloading the orchestra sections model (1.4 GB, first time only)...", flush=True)
+            part = model.with_name(model.name + ".part")
+            urllib.request.urlretrieve(f"{SECTION_SOURCE}/{SECTION_MODEL}", str(part))
+            os.replace(part, model)
+    except OSError as error:
+        fail(f"The orchestra sections model could not be downloaded: {error}")
+    # UVR knows a model by the MD5 of its last 10,000 KiB; this file tells it which settings to use.
+    with open(model, "rb") as stream:
+        tail = 10000 * 1024
+        if model.stat().st_size > tail:
+            stream.seek(-tail, os.SEEK_END)
+        card = data / (hashlib.md5(stream.read()).hexdigest() + ".json")
+    if not card.is_file():
+        card.write_text(json.dumps({"config_yaml": SECTION_CONFIG, "is_roformer": True,
+                                    "model_type": "BS-Roformer", "is_karaoke": False}))
+
+
 def stem_file(folder, stem):
     matches = [p for p in Path(folder).iterdir() if p.is_file() and p.name.endswith(f"_({stem}).wav")]
     if len(matches) != 1:
@@ -179,7 +214,7 @@ def skip_silence(song, folder):
     return trimmed
 
 
-def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False):
+def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, orch_split=False):
     if not Path(cfg["engineDir"], "uvr6").is_dir():
         fail(f"The separation engine was not found in {cfg['engineDir']}. Run the StemTools setup again.")
     base = song.stem
@@ -200,6 +235,9 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False):
             return folder
 
         step_count = 6 if synth_first else 7
+        if orch_split:
+            step_count += 1
+            get_section_model(cfg)
         print(f"Splitting (synth first): {song.name}" if synth_first else f"Splitting: {song.name}")
         # --skipempty: silence at the start is cut from the song before it is split,
         # so the stems and the full song all start together where the music starts.
@@ -240,11 +278,34 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False):
             no_synth = combine(rest, synth, work / "no-synth.wav", subtract=True)
             save(synth, "Synth")
             folder = step(7, "Orchestra", ORCHESTRA, no_synth)
-        save(stem_file(folder, "Orchestra"), "Orchestra")
         save(stem_file(folder, "No Orchestra"), "Other")
+        orchestra = stem_file(folder, "Orchestra")
+        sections = {"Strings": "Bowed Strings", "Brass": "Brass", "Woodwinds": "Woodwind"}
+        if orch_split:
+            folder = step(step_count, "Orchestra sections", SECTION_MODEL, orchestra)
+            found = [stem_file(folder, stem) for stem in sections.values()]
+            # What the three sections did not take stays in the Orchestra stem.
+            left = work / "orchestra-left.wav"
+            command = ["ffmpeg", "-v", "error", "-y", "-i", str(orchestra)]
+            for path in found:
+                command += ["-i", str(path)]
+            command += ["-filter_complex",
+                        "[1:a][2:a][3:a]amix=inputs=3:normalize=0,aeval='-val(ch)':c=same[taken];"
+                        "[0:a][taken]amix=inputs=2:normalize=0", "-c:a", "pcm_f32le", str(left)]
+            if subprocess.run(command).returncode != 0:
+                fail("ffmpeg could not work out what is left of the orchestra.")
+            for name, path in zip(sections, found):
+                save(path, name)
+            orchestra = left
+        else:
+            for name in sections:
+                old = out / f"{base} ({name}).wav"
+                if old.exists():
+                    old.unlink()
+        save(orchestra, "Orchestra")
 
     # A stem above -30 dB for less than a second in total is folded into Other.
-    empty = [stem for stem in ("Drums", "Bass", "Vocals", "Keys", "Guitar", "Synth", "Orchestra")
+    empty = [stem for stem in ("Drums", "Bass", "Vocals", "Keys", "Guitar", "Synth", "Orchestra", "Strings", "Brass", "Woodwinds")
              if (out / f"{base} ({stem}).wav").exists() and loud_seconds(out / f"{base} ({stem}).wav") < 1.0]
     if empty:
         other = out / f"{base} (Other).wav"
@@ -275,7 +336,8 @@ def main():
     synth_first = "--synth" in words
     skip_empty = "--skipempty" in words
     no_vocal = "--novocal" in words
-    arg = " ".join(word for word in words if word not in ("--synth", "--skipempty", "--novocal")).strip().strip('"')
+    orch_split = "--orchsplit" in words
+    arg = " ".join(word for word in words if word not in ("--synth", "--skipempty", "--novocal", "--orchsplit")).strip().strip('"')
     cfg = load_config()
 
     if command == "audio":
@@ -283,12 +345,12 @@ def main():
     elif command == "video":
         get_video(cfg, arg or ask_link())
     elif command == "split":
-        split_song(cfg, resolve_song(cfg, arg), synth_first, skip_empty, no_vocal)
+        split_song(cfg, resolve_song(cfg, arg), synth_first, skip_empty, no_vocal, orch_split)
     elif command == "stemdownload":
         song = get_audio(cfg, arg or ask_link())
         if song is None or not song.is_file():
             fail("The download finished but its file could not be found, so nothing was split.")
-        split_song(cfg, song, synth_first, skip_empty, no_vocal)
+        split_song(cfg, song, synth_first, skip_empty, no_vocal, orch_split)
     else:
         fail("Commands: audiodownload, videodownload, stemsplit, stemdownload")
 
