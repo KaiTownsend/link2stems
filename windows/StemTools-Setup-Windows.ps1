@@ -326,11 +326,12 @@ function Split-Song($file) {
     $stepCount = 7
     if ($synthFirst) { $stepCount = 6 }
 
-    # --orchsplit: one more model splits the Orchestra into Strings, Brass and
-    # Woodwinds. It is large, so it is downloaded the first time it is asked for.
+    # --orchsplit: for orchestral music. One large model replaces the usual chain and
+    # gives Strings, Brass, Woodwinds, Drums and Other. It is downloaded the first
+    # time it is asked for.
     $sectionModel = 'mvsep_mega_model_bs_roformer_53_stems_v1.ckpt'
     if ($orchSplit) {
-        $stepCount++
+        $stepCount = 2
         $mdxDir  = Join-Path (Split-Path -Parent $uvr) 'models\MDX_Net_Models'
         $ckpt    = Join-Path $mdxDir $sectionModel
         $dataDir = Join-Path $mdxDir 'model_data'
@@ -385,62 +386,79 @@ function Split-Song($file) {
         # "#" sorts to the top of the folder.
         Copy-Item -LiteralPath $source.FullName -Destination (Join-Path $out "# Full Song - $base$($source.Extension)") -Force
 
-        $d = Invoke-Step 1 'Drums, Bass, Vocals' $models.FourStem $source.FullName
-        Save-Stem (Get-StemFile $d 'Bass') 'Bass'
-        $drums = Get-StemFile $d 'Drums'
-        $rest  = Get-StemFile $d 'Other'
-        # --novocal: what the model took for a voice goes back in with the instruments.
-        if ($noVocal) {
-            $rest = Merge-Audio $rest.FullName (Get-StemFile $d 'Vocals').FullName $false (Join-Path $work 'with-vocals.wav')
-            Remove-Item -LiteralPath (Join-Path $out "$base (Vocals).wav") -Force -ErrorAction SilentlyContinue
-        }
-        else { Save-Stem (Get-StemFile $d 'Vocals') 'Vocals' }
-
-        $d = Invoke-Step 2 'Drums clean-up' $models.Orchestra $drums.FullName
-        Save-Stem (Get-StemFile $d 'No Orchestra') 'Drums'
-        $rest = Merge-Audio $rest.FullName (Get-StemFile $d 'Orchestra').FullName $false (Join-Path $work 'rest.wav')
-
-        $d = Invoke-Step 3 'Keys' $models.Keys $rest.FullName
-        Save-Stem (Get-StemFile $d 'Keys') 'Keys'
-        $d = Invoke-Step 4 'Guitar' $models.Guitar (Get-StemFile $d 'No Keys').FullName
-        Save-Stem (Get-StemFile $d 'Guitar') 'Guitar'
-        $rest = Get-StemFile $d 'No Guitar'
-
-        if ($synthFirst) {
-            $d = Invoke-Step 5 'Synth' $models.SynthFind $rest.FullName
-            Save-Stem (Get-StemFile $d 'Synthesizer') 'Synth'
-            $d = Invoke-Step 6 'Orchestra' $models.Orchestra (Get-StemFile $d 'No Synthesizer').FullName
-        }
-        else {
-            $d = Invoke-Step 5 'Synth (pass 1 of 2)' $models.OrchestraFind $rest.FullName
-            $d = Invoke-Step 6 'Synth (pass 2 of 2)' $models.SynthFind (Get-StemFile $d 'No Orchestra').FullName
-            $synth = Get-StemFile $d 'Synthesizer'
-            $noSynth = Merge-Audio $rest.FullName $synth.FullName $true (Join-Path $work 'no-synth.wav')
-            Save-Stem $synth 'Synth'
-            $d = Invoke-Step 7 'Orchestra' $models.Orchestra $noSynth.FullName
-        }
-        Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
-        $orchestra = Get-StemFile $d 'Orchestra'
         if ($orchSplit) {
-            $d = Invoke-Step $stepCount 'Orchestra sections' $sectionModel $orchestra.FullName
-            $sections = [ordered]@{ 'Strings' = 'Bowed Strings'; 'Brass' = 'Brass'; 'Woodwinds' = 'Woodwind' }
-            $inputs = @('-i', $orchestra.FullName); $labels = ''; $i = 0
-            foreach ($name in $sections.Keys) {
-                $i++
-                $f = Get-StemFile $d $sections[$name]
-                $inputs += '-i'; $inputs += $f.FullName; $labels += "[$($i):a]"
+            foreach ($name in 'Bass', 'Vocals', 'Keys', 'Guitar', 'Synth', 'Orchestra') { Remove-Item -LiteralPath (Join-Path $out "$base ($name).wav") -Force -ErrorAction SilentlyContinue }
+            # The model works at 44.1 kHz; the song is brought to that first so its stems can be taken away from it.
+            $mix = Join-Path $work 'mix.wav'
+            & ffmpeg -v error -y -i $source.FullName -ar 44100 -ac 2 -c:a pcm_f32le $mix
+            if ($LASTEXITCODE -ne 0) { Stop-WithError 'ffmpeg could not read the song.' }
+
+            function Remove-Stems($from, $stems, $outPath) {
+                $inputs = @('-i', $from); $labels = ''
+                for ($i = 0; $i -lt $stems.Count; $i++) { $inputs += '-i'; $inputs += $stems[$i]; $labels += "[$($i + 1):a]" }
+                $taken = "$($labels)amix=inputs=$($stems.Count):normalize=0,aeval='-val(ch)':c=same[taken]"
+                if ($stems.Count -eq 1) { $taken = "[1:a]aeval='-val(ch)':c=same[taken]" }
+                & ffmpeg -v error -y @inputs -filter_complex "$taken;[0:a][taken]amix=inputs=2:normalize=0" -c:a pcm_f32le $outPath
+                if ($LASTEXITCODE -ne 0) { Stop-WithError 'ffmpeg could not take the stems out of the song.' }
             }
-            # What the three sections did not take stays in the Orchestra stem.
-            $left = Join-Path $work 'orchestra-left.wav'
-            & ffmpeg -v error -y @inputs -filter_complex "$($labels)amix=inputs=$($i):normalize=0,aeval='-val(ch)':c=same[taken];[0:a][taken]amix=inputs=2:normalize=0" -c:a pcm_f32le $left
-            if ($LASTEXITCODE -ne 0) { Stop-WithError 'ffmpeg could not work out what is left of the orchestra.' }
-            foreach ($name in $sections.Keys) { Save-Stem (Get-StemFile $d $sections[$name]) $name }
-            $orchestra = Get-Item -LiteralPath $left
+
+            $d = Invoke-Step 1 'Strings, Brass, Woodwinds' $sectionModel $mix
+            $percussion = Get-StemFile $d 'Percussion'
+            $found = @((Get-StemFile $d 'Bowed Strings').FullName, (Get-StemFile $d 'Brass').FullName, (Get-StemFile $d 'Woodwind').FullName, $percussion.FullName)
+            $left = Join-Path $work 'left.wav'
+            Remove-Stems $mix $found $left
+            Save-Stem (Get-StemFile $d 'Bowed Strings') 'Strings'
+            Save-Stem (Get-StemFile $d 'Brass') 'Brass'
+            Save-Stem (Get-StemFile $d 'Woodwind') 'Woodwinds'
+
+            # The model's drum kit and percussion outputs overlap, so the kit is taken
+            # from what is left once the percussion is out.
+            $d = Invoke-Step 2 'Drums' $sectionModel $left
+            $kit = Get-StemFile $d 'Drums'
+            Save-Stem (Merge-Audio $percussion.FullName $kit.FullName $false (Join-Path $work 'drums.wav')) 'Drums'
+            $other = Join-Path $work 'other.wav'
+            Remove-Stems $left @($kit.FullName) $other
+            Save-Stem (Get-Item -LiteralPath $other) 'Other'
         }
         else {
             foreach ($name in 'Strings', 'Brass', 'Woodwinds') { Remove-Item -LiteralPath (Join-Path $out "$base ($name).wav") -Force -ErrorAction SilentlyContinue }
+            $d = Invoke-Step 1 'Drums, Bass, Vocals' $models.FourStem $source.FullName
+            Save-Stem (Get-StemFile $d 'Bass') 'Bass'
+            $drums = Get-StemFile $d 'Drums'
+            $rest  = Get-StemFile $d 'Other'
+            # --novocal: what the model took for a voice goes back in with the instruments.
+            if ($noVocal) {
+                $rest = Merge-Audio $rest.FullName (Get-StemFile $d 'Vocals').FullName $false (Join-Path $work 'with-vocals.wav')
+                Remove-Item -LiteralPath (Join-Path $out "$base (Vocals).wav") -Force -ErrorAction SilentlyContinue
+            }
+            else { Save-Stem (Get-StemFile $d 'Vocals') 'Vocals' }
+
+            $d = Invoke-Step 2 'Drums clean-up' $models.Orchestra $drums.FullName
+            Save-Stem (Get-StemFile $d 'No Orchestra') 'Drums'
+            $rest = Merge-Audio $rest.FullName (Get-StemFile $d 'Orchestra').FullName $false (Join-Path $work 'rest.wav')
+
+            $d = Invoke-Step 3 'Keys' $models.Keys $rest.FullName
+            Save-Stem (Get-StemFile $d 'Keys') 'Keys'
+            $d = Invoke-Step 4 'Guitar' $models.Guitar (Get-StemFile $d 'No Keys').FullName
+            Save-Stem (Get-StemFile $d 'Guitar') 'Guitar'
+            $rest = Get-StemFile $d 'No Guitar'
+
+            if ($synthFirst) {
+                $d = Invoke-Step 5 'Synth' $models.SynthFind $rest.FullName
+                Save-Stem (Get-StemFile $d 'Synthesizer') 'Synth'
+                $d = Invoke-Step 6 'Orchestra' $models.Orchestra (Get-StemFile $d 'No Synthesizer').FullName
+            }
+            else {
+                $d = Invoke-Step 5 'Synth (pass 1 of 2)' $models.OrchestraFind $rest.FullName
+                $d = Invoke-Step 6 'Synth (pass 2 of 2)' $models.SynthFind (Get-StemFile $d 'No Orchestra').FullName
+                $synth = Get-StemFile $d 'Synthesizer'
+                $noSynth = Merge-Audio $rest.FullName $synth.FullName $true (Join-Path $work 'no-synth.wav')
+                Save-Stem $synth 'Synth'
+                $d = Invoke-Step 7 'Orchestra' $models.Orchestra $noSynth.FullName
+            }
+            Save-Stem (Get-StemFile $d 'Orchestra') 'Orchestra'
+            Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
         }
-        Save-Stem $orchestra 'Orchestra'
     }
     finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 

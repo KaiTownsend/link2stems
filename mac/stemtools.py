@@ -129,8 +129,9 @@ SECTION_SOURCE = "https://github.com/ZFTurbo/Music-Source-Separation-Training/re
 
 
 def get_section_model(cfg):
-    """--orchsplit: the model that splits the Orchestra is large, so it is
-    downloaded the first time it is asked for."""
+    """--orchsplit: for orchestral music. One large model replaces the usual chain
+    and gives Strings, Brass, Woodwinds, Drums and Other. It is downloaded the
+    first time it is asked for."""
     folder = Path(cfg["modelsDir"]) / "MDX_Net_Models"
     data = folder / "model_data"
     (data / "mdx_c_configs").mkdir(parents=True, exist_ok=True)
@@ -236,7 +237,7 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
 
         step_count = 6 if synth_first else 7
         if orch_split:
-            step_count += 1
+            step_count = 2
             get_section_model(cfg)
         print(f"Splitting (synth first): {song.name}" if synth_first else f"Splitting: {song.name}")
         # --skipempty: silence at the start is cut from the song before it is split,
@@ -245,64 +246,83 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
         # "#" sorts to the top of the folder.
         shutil.copy2(str(source), str(out / f"# Full Song - {base}{source.suffix}"))
 
-        folder = step(1, "Drums, Bass, Vocals", FOUR_STEM, source)
-        save(stem_file(folder, "Bass"), "Bass")
-        drums, rest = stem_file(folder, "Drums"), stem_file(folder, "Other")
-        # --novocal: what the model took for a voice goes back in with the instruments.
-        if no_vocal:
-            rest = combine(rest, stem_file(folder, "Vocals"), work / "with-vocals.wav")
-            old = out / f"{base} (Vocals).wav"
-            if old.exists():
-                old.unlink()
-        else:
-            save(stem_file(folder, "Vocals"), "Vocals")
-
-        folder = step(2, "Drums clean-up", ORCHESTRA, drums)
-        save(stem_file(folder, "No Orchestra"), "Drums")
-        rest = combine(rest, stem_file(folder, "Orchestra"), work / "rest.wav")
-
-        folder = step(3, "Keys", KEYS, rest)
-        save(stem_file(folder, "Keys"), "Keys")
-        folder = step(4, "Guitar", GUITAR, stem_file(folder, "No Keys"))
-        save(stem_file(folder, "Guitar"), "Guitar")
-        rest = stem_file(folder, "No Guitar")
-
-        if synth_first:
-            folder = step(5, "Synth", SYNTH_FIND, rest)
-            save(stem_file(folder, "Synthesizer"), "Synth")
-            folder = step(6, "Orchestra", ORCHESTRA, stem_file(folder, "No Synthesizer"))
-        else:
-            folder = step(5, "Synth (pass 1 of 2)", ORCHESTRA_FIND, rest)
-            folder = step(6, "Synth (pass 2 of 2)", SYNTH_FIND, stem_file(folder, "No Orchestra"))
-            synth = stem_file(folder, "Synthesizer")
-            no_synth = combine(rest, synth, work / "no-synth.wav", subtract=True)
-            save(synth, "Synth")
-            folder = step(7, "Orchestra", ORCHESTRA, no_synth)
-        save(stem_file(folder, "No Orchestra"), "Other")
-        orchestra = stem_file(folder, "Orchestra")
-        sections = {"Strings": "Bowed Strings", "Brass": "Brass", "Woodwinds": "Woodwind"}
-        if orch_split:
-            folder = step(step_count, "Orchestra sections", SECTION_MODEL, orchestra)
-            found = [stem_file(folder, stem) for stem in sections.values()]
-            # What the three sections did not take stays in the Orchestra stem.
-            left = work / "orchestra-left.wav"
-            command = ["ffmpeg", "-v", "error", "-y", "-i", str(orchestra)]
-            for path in found:
-                command += ["-i", str(path)]
-            command += ["-filter_complex",
-                        "[1:a][2:a][3:a]amix=inputs=3:normalize=0,aeval='-val(ch)':c=same[taken];"
-                        "[0:a][taken]amix=inputs=2:normalize=0", "-c:a", "pcm_f32le", str(left)]
-            if subprocess.run(command).returncode != 0:
-                fail("ffmpeg could not work out what is left of the orchestra.")
-            for name, path in zip(sections, found):
-                save(path, name)
-            orchestra = left
-        else:
-            for name in sections:
+        def clear(names):
+            for name in names:
                 old = out / f"{base} ({name}).wav"
                 if old.exists():
                     old.unlink()
-        save(orchestra, "Orchestra")
+
+        def take_out(source_path, stems, out_path):
+            command = ["ffmpeg", "-v", "error", "-y", "-i", str(source_path)]
+            for path in stems:
+                command += ["-i", str(path)]
+            labels = "".join(f"[{i + 1}:a]" for i in range(len(stems)))
+            taken = f"{labels}amix=inputs={len(stems)}:normalize=0,aeval='-val(ch)':c=same[taken]"
+            if len(stems) == 1:
+                taken = "[1:a]aeval='-val(ch)':c=same[taken]"
+            command += ["-filter_complex", taken + ";[0:a][taken]amix=inputs=2:normalize=0",
+                        "-c:a", "pcm_f32le", str(out_path)]
+            if subprocess.run(command).returncode != 0:
+                fail("ffmpeg could not take the stems out of the song.")
+            return out_path
+
+        if orch_split:
+            clear(("Bass", "Vocals", "Keys", "Guitar", "Synth", "Orchestra"))
+            # The model works at 44.1 kHz; the song is brought to that first so its stems can be taken away from it.
+            mix = work / "mix.wav"
+            if subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(source), "-ar", "44100", "-ac", "2",
+                               "-c:a", "pcm_f32le", str(mix)]).returncode != 0:
+                fail("ffmpeg could not read the song.")
+            folder = step(1, "Strings, Brass, Woodwinds", SECTION_MODEL, mix)
+            percussion = stem_file(folder, "Percussion")
+            sections = {"Strings": "Bowed Strings", "Brass": "Brass", "Woodwinds": "Woodwind"}
+            found = [stem_file(folder, stem) for stem in sections.values()]
+            left = take_out(mix, found + [percussion], work / "left.wav")
+            for name, path in zip(sections, found):
+                save(path, name)
+            # The model's drum kit and percussion outputs overlap, so the kit is taken
+            # from what is left once the percussion is out.
+            folder = step(2, "Drums", SECTION_MODEL, left)
+            kit = stem_file(folder, "Drums")
+            save(combine(percussion, kit, work / "drums.wav"), "Drums")
+            save(take_out(left, [kit], work / "other.wav"), "Other")
+        else:
+            clear(("Strings", "Brass", "Woodwinds"))
+            folder = step(1, "Drums, Bass, Vocals", FOUR_STEM, source)
+            save(stem_file(folder, "Bass"), "Bass")
+            drums, rest = stem_file(folder, "Drums"), stem_file(folder, "Other")
+            # --novocal: what the model took for a voice goes back in with the instruments.
+            if no_vocal:
+                rest = combine(rest, stem_file(folder, "Vocals"), work / "with-vocals.wav")
+                old = out / f"{base} (Vocals).wav"
+                if old.exists():
+                    old.unlink()
+            else:
+                save(stem_file(folder, "Vocals"), "Vocals")
+
+            folder = step(2, "Drums clean-up", ORCHESTRA, drums)
+            save(stem_file(folder, "No Orchestra"), "Drums")
+            rest = combine(rest, stem_file(folder, "Orchestra"), work / "rest.wav")
+
+            folder = step(3, "Keys", KEYS, rest)
+            save(stem_file(folder, "Keys"), "Keys")
+            folder = step(4, "Guitar", GUITAR, stem_file(folder, "No Keys"))
+            save(stem_file(folder, "Guitar"), "Guitar")
+            rest = stem_file(folder, "No Guitar")
+
+            if synth_first:
+                folder = step(5, "Synth", SYNTH_FIND, rest)
+                save(stem_file(folder, "Synthesizer"), "Synth")
+                folder = step(6, "Orchestra", ORCHESTRA, stem_file(folder, "No Synthesizer"))
+            else:
+                folder = step(5, "Synth (pass 1 of 2)", ORCHESTRA_FIND, rest)
+                folder = step(6, "Synth (pass 2 of 2)", SYNTH_FIND, stem_file(folder, "No Orchestra"))
+                synth = stem_file(folder, "Synthesizer")
+                no_synth = combine(rest, synth, work / "no-synth.wav", subtract=True)
+                save(synth, "Synth")
+                folder = step(7, "Orchestra", ORCHESTRA, no_synth)
+            save(stem_file(folder, "Orchestra"), "Orchestra")
+            save(stem_file(folder, "No Orchestra"), "Other")
 
     # A stem above -30 dB for less than a second in total is folded into Other.
     empty = [stem for stem in ("Drums", "Bass", "Vocals", "Keys", "Guitar", "Synth", "Orchestra", "Strings", "Brass", "Woodwinds")
