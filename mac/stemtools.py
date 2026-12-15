@@ -273,19 +273,23 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
             if subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(source), "-ar", "44100", "-ac", "2",
                                "-c:a", "pcm_f32le", str(mix)]).returncode != 0:
                 fail("ffmpeg could not read the song.")
-            folder = step(1, "Strings, Brass, Woodwinds", SECTION_MODEL, mix)
-            percussion = stem_file(folder, "Percussion")
             sections = {"Strings": "Bowed Strings", "Brass": "Brass", "Woodwinds": "Woodwind"}
-            found = [stem_file(folder, stem) for stem in sections.values()]
+            first = step(1, "Strings, Brass, Woodwinds", SECTION_MODEL, mix)
+            found = [stem_file(first, stem) for stem in sections.values()]
+            percussion = stem_file(first, "Percussion")
             left = take_out(mix, found + [percussion], work / "left.wav")
-            for name, path in zip(sections, found):
-                save(path, name)
-            # The model's drum kit and percussion outputs overlap, so the kit is taken
-            # from what is left once the percussion is out.
-            folder = step(2, "Drums", SECTION_MODEL, left)
-            kit = stem_file(folder, "Drums")
+
+            # A second pass on what is left finds the sections the louder ones were
+            # hiding. It also gives the drum kit: the model's kit and percussion
+            # outputs overlap, so the kit is only taken once the percussion is out.
+            second = step(2, "Hidden parts, Drums", SECTION_MODEL, left)
+            more = [stem_file(second, stem) for stem in sections.values()]
+            kit = stem_file(second, "Drums")
+            other = take_out(left, more + [kit], work / "other.wav")
+            for name, one, two in zip(sections, found, more):
+                save(combine(one, two, work / f"{name}.wav"), name)
             save(combine(percussion, kit, work / "drums.wav"), "Drums")
-            save(take_out(left, [kit], work / "other.wav"), "Other")
+            save(other, "Other")
         else:
             clear(("Strings", "Brass", "Woodwinds"))
             folder = step(1, "Drums, Bass, Vocals", FOUR_STEM, source)

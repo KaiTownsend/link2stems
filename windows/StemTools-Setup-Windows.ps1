@@ -402,22 +402,27 @@ function Split-Song($file) {
                 if ($LASTEXITCODE -ne 0) { Stop-WithError 'ffmpeg could not take the stems out of the song.' }
             }
 
-            $d = Invoke-Step 1 'Strings, Brass, Woodwinds' $sectionModel $mix
-            $percussion = Get-StemFile $d 'Percussion'
-            $found = @((Get-StemFile $d 'Bowed Strings').FullName, (Get-StemFile $d 'Brass').FullName, (Get-StemFile $d 'Woodwind').FullName, $percussion.FullName)
+            $sections = [ordered]@{ 'Strings' = 'Bowed Strings'; 'Brass' = 'Brass'; 'Woodwinds' = 'Woodwind' }
+            $d1 = Invoke-Step 1 'Strings, Brass, Woodwinds' $sectionModel $mix
+            $found = @($sections.Values | ForEach-Object { (Get-StemFile $d1 $_).FullName })
+            $percussion = Get-StemFile $d1 'Percussion'
             $left = Join-Path $work 'left.wav'
-            Remove-Stems $mix $found $left
-            Save-Stem (Get-StemFile $d 'Bowed Strings') 'Strings'
-            Save-Stem (Get-StemFile $d 'Brass') 'Brass'
-            Save-Stem (Get-StemFile $d 'Woodwind') 'Woodwinds'
+            Remove-Stems $mix ($found + $percussion.FullName) $left
 
-            # The model's drum kit and percussion outputs overlap, so the kit is taken
-            # from what is left once the percussion is out.
-            $d = Invoke-Step 2 'Drums' $sectionModel $left
-            $kit = Get-StemFile $d 'Drums'
-            Save-Stem (Merge-Audio $percussion.FullName $kit.FullName $false (Join-Path $work 'drums.wav')) 'Drums'
+            # A second pass on what is left finds the sections the louder ones were
+            # hiding. It also gives the drum kit: the model's kit and percussion
+            # outputs overlap, so the kit is only taken once the percussion is out.
+            $d2 = Invoke-Step 2 'Hidden parts, Drums' $sectionModel $left
+            $more = @($sections.Values | ForEach-Object { (Get-StemFile $d2 $_).FullName })
+            $kit = Get-StemFile $d2 'Drums'
             $other = Join-Path $work 'other.wav'
-            Remove-Stems $left @($kit.FullName) $other
+            Remove-Stems $left ($more + $kit.FullName) $other
+            $i = 0
+            foreach ($name in $sections.Keys) {
+                Save-Stem (Merge-Audio $found[$i] $more[$i] $false (Join-Path $work "$name.wav")) $name
+                $i++
+            }
+            Save-Stem (Merge-Audio $percussion.FullName $kit.FullName $false (Join-Path $work 'drums.wav')) 'Drums'
             Save-Stem (Get-Item -LiteralPath $other) 'Other'
         }
         else {
