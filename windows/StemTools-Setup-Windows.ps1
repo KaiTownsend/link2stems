@@ -352,9 +352,9 @@ function Split-Song($file) {
     }
     finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 
-    # A stem above -40 dB for less than a second in total is folded into Other.
+    # A stem above -30 dB for less than a second in total is folded into Other.
     function Get-LoudSeconds($path) {
-        $text = (& ffmpeg -hide_banner -nostats -i $path -af 'silencedetect=noise=-40dB:d=0.1' -f null - 2>&1 | Out-String)
+        $text = (& ffmpeg -hide_banner -nostats -i $path -af 'silencedetect=noise=-30dB:d=0.1' -f null - 2>&1 | Out-String)
         $m = [regex]::Match($text, 'Duration: (\d+):(\d+):([\d.]+)')
         if (-not $m.Success) { return [double]::MaxValue }   # could not measure: keep the stem
         [double]$total = [double]$m.Groups[1].Value * 3600 + [double]$m.Groups[2].Value * 60 + [double]$m.Groups[3].Value

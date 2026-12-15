@@ -146,9 +146,9 @@ def combine(first, second, out_path, subtract=False):
 
 
 def loud_seconds(path):
-    """Seconds for which a file is above -40 dB."""
+    """Seconds for which a file is above -30 dB."""
     result = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path),
-                             "-af", "silencedetect=noise=-40dB:d=0.1", "-f", "null", "-"],
+                             "-af", "silencedetect=noise=-30dB:d=0.1", "-f", "null", "-"],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     text = result.stdout.decode("utf-8", "replace")
     found = re.search(r"Duration: (\d+):(\d+):([\d.]+)", text)
@@ -209,7 +209,7 @@ def split_song(cfg, song, synth_first=False):
         save(stem_file(folder, "Orchestra"), "Orchestra")
         save(stem_file(folder, "No Orchestra"), "Other")
 
-    # A stem above -40 dB for less than a second in total is folded into Other.
+    # A stem above -30 dB for less than a second in total is folded into Other.
     empty = [stem for stem in ("Drums", "Bass", "Vocals", "Keys", "Guitar", "Synth", "Orchestra")
              if loud_seconds(out / f"{base} ({stem}).wav") < 1.0]
     if empty:
