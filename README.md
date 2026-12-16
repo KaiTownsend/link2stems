@@ -99,6 +99,14 @@ stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orchonly
 
 The options can be combined.
 
+## Uninstalling
+
+```
+link2stems uninstall
+```
+
+This removes the commands and what the setup installed for them. Your downloaded audio, video and stems are left where they are. If you set it up before this command existed, run the setup line again first.
+
 ## Credits
 
 This repository contains only setup and wrapper scripts. They download and use [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](https://ffmpeg.org), [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui), the SCNet XL and MVSep Mega models from [Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training), the [gilliaan](https://huggingface.co/gilliaan/Stem-Separation-Models) bowed strings model (non-commercial use only) and the [xlance MSR](https://huggingface.co/chenxie95/xlance-msr-ckpt) models, each under its own licence.

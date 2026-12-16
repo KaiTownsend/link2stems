@@ -144,12 +144,16 @@ say ""
 say "Tools"
 export PATH="$TOOLS_DIR:$PATH"
 
+# The setup's own copy of uv keeps downloads in two folders in the home folder.
+# They are only this setup's to remove later if they were not there before it.
+OWN_UV="${SAVED_OWN_UV:-0}"
 if have uv; then
   say "  uv: already there"
 elif [ "$DRY_RUN" -eq 1 ]; then
   say "  uv: MISSING, would download $UV_URL"
 else
   say "  uv: downloading ..."
+  if [ ! -e "$HOME/.cache/uv" ] && [ ! -e "$HOME/.local/share/uv" ]; then OWN_UV=1; fi
   mkdir -p "$TOOLS_DIR"
   curl -L --fail -sS "$UV_URL" | tar -xz -C "$TOOLS_DIR" --strip-components=1
   have uv || stop "uv did not unpack as expected."
@@ -243,8 +247,8 @@ fi
 
 mkdir -p "$AUDIO_DIR" "$VIDEO_DIR" "$STEMS_DIR" "$BIN_DIR" "$DATA_DIR"
 cp "$TOOL_SOURCE" "$BIN_DIR/stemtools.py"
-printf 'SAVED_AUDIO=%q\nSAVED_VIDEO=%q\nSAVED_STEMS=%q\nSAVED_ENGINE=%q\n' \
-  "$AUDIO_DIR" "$VIDEO_DIR" "$STEMS_DIR" "$ENGINE_DIR" > "$BIN_DIR/stemtools.setup-answers"
+printf 'SAVED_AUDIO=%q\nSAVED_VIDEO=%q\nSAVED_STEMS=%q\nSAVED_ENGINE=%q\nSAVED_OWN_UV=%q\n' \
+  "$AUDIO_DIR" "$VIDEO_DIR" "$STEMS_DIR" "$ENGINE_DIR" "$OWN_UV" > "$BIN_DIR/stemtools.setup-answers"
 
 # Written with Python so that any character in a folder name is escaped correctly.
 AUDIO_DIR="$AUDIO_DIR" VIDEO_DIR="$VIDEO_DIR" STEMS_DIR="$STEMS_DIR" SRC_DIR="$SRC_DIR" \
@@ -276,6 +280,70 @@ write_command audiodownload audio
 write_command videodownload video
 write_command stemsplit     split
 write_command stemdownload  stemdownload
+
+# link2stems uninstall. It runs as one function, so it can delete its own file.
+cat > "$BIN_DIR/link2stems" <<'UNINSTALL'
+#!/bin/bash
+main() {
+  if [ "${1:-}" != "uninstall" ]; then echo "To uninstall: link2stems uninstall"; exit 2; fi
+  local bin; bin="$(cd "$(dirname -- "$0")" && pwd)" || exit 1
+  if [ ! -f "$bin/stemtools.setup-answers" ]; then echo "StemTools was not found in $bin."; exit 1; fi
+  # shellcheck disable=SC1091
+  . "$bin/stemtools.setup-answers"
+  local engine="${SAVED_ENGINE:-}" keep=("${SAVED_AUDIO:-}" "${SAVED_VIDEO:-}" "${SAVED_STEMS:-}")
+  case "$engine" in /*) ;; *) echo "The engine folder is not known, so nothing was removed."; exit 1 ;; esac
+
+  # Only folders the setup made itself, and none that holds downloads or stems.
+  local folders=() d k safe
+  local candidates=("$engine/uvr6-src" "$engine/venv" "$engine/models" "$engine/user-data" "$engine/tools")
+  if [ "${SAVED_OWN_UV:-0}" = "1" ]; then candidates+=("$HOME/.cache/uv" "$HOME/.local/share/uv"); fi
+  for d in "${candidates[@]}"; do
+    [ -d "$d" ] || continue
+    safe=1
+    for k in "${keep[@]}"; do
+      [ -n "$k" ] || continue
+      case "${k%/}/" in "${d%/}/"*) safe=0 ;; esac
+    done
+    [ "$safe" -eq 1 ] && folders+=("$d")
+  done
+
+  echo "This removes link2stems from this Mac:"
+  echo "  the commands in $bin"
+  [ "${#folders[@]}" -gt 0 ] && printf '  %s\n' "${folders[@]}"
+  echo "Your downloads and stems stay where they are:"
+  printf '  %s\n' "${keep[@]}"
+  echo ""
+  if [ "${2:-}" != "--yes" ]; then
+    local answer=""
+    read -r -p "Type y and press Return to go ahead: " answer || true
+    if [ "$answer" != "y" ]; then echo "Nothing was removed."; exit 0; fi
+  fi
+
+  [ "${#folders[@]}" -gt 0 ] && rm -rf -- "${folders[@]}"
+  local name
+  for name in audiodownload videodownload stemsplit stemdownload link2stems stemtools.py \
+              stemtools.config.json stemtools.timing.json stemtools.setup-answers; do
+    rm -f -- "$bin/$name"
+  done
+
+  local zshrc="$HOME/.zshrc"
+  if [ -f "$zshrc" ] && grep -q '# >>> StemTools >>>' "$zshrc"; then
+    awk '/# >>> StemTools >>>/{skip=1} !skip{print} /# <<< StemTools <<</{skip=0}' "$zshrc" > "$zshrc.stemtools-tmp" \
+      && mv "$zshrc.stemtools-tmp" "$zshrc"
+  fi
+
+  # rmdir only removes a folder that is empty.
+  cd / || exit 1
+  for d in "$engine" "$bin" "${keep[@]}" "$HOME/StemTools"; do
+    [ -n "$d" ] && [ -d "$d" ] || continue
+    rm -f -- "$d/.DS_Store"
+    rmdir -- "$d" 2>/dev/null || true
+  done
+  echo "link2stems is uninstalled."
+}
+main "$@"; exit
+UNINSTALL
+chmod +x "$BIN_DIR/link2stems"
 say "  written to $BIN_DIR"
 
 # zsh treats the "?" in a YouTube link as a wildcard, so the link commands are

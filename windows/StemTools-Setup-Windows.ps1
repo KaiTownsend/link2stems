@@ -1,7 +1,7 @@
 <#
 StemTools setup
 ===============
-Sets up four commands that work from any cmd window:
+Sets up four commands that work from any cmd window ("link2stems uninstall" removes them):
 
   audiodownload <link>   best audio from a YouTube link, as WAV
   videodownload <link>   H.264 / AAC MP4 (up to 1080p)
@@ -63,6 +63,9 @@ try {
 }
 catch { $script:Updating = $false }
 
+# What this setup installs itself (not what was already on the PC), kept for "link2stems uninstall".
+$script:Installed = @{ tools = @(); models = @(); uvr = $false }
+
 # ----------------------------------------------------------------- helpers ---
 $script:LogBox = $null
 
@@ -108,6 +111,7 @@ function Install-WingetTool([string]$command, [string]$wingetId) {
     $code = Invoke-Wait 'winget' "install --id $wingetId -e --silent --accept-source-agreements --accept-package-agreements"
     Update-SessionPath
     if (-not (Test-Tool $command)) { throw "$command still not found after winget finished (exit code $code)." }
+    $script:Installed.tools += $wingetId
     Write-Log "  ${command}: installed"
 }
 
@@ -172,6 +176,7 @@ function Install-Uvr {
         $code = Invoke-Wait $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-'
         $cli = Get-UvrCli
         if (-not $cli) { throw "UVR was not found after its installer finished (exit code $code)." }
+        $script:Installed.uvr = $true
         Write-Log "  UVR: installed"
         return $cli
     }
@@ -189,6 +194,7 @@ function Install-Models([string]$cli) {
         New-Item -ItemType Directory -Force -Path $dest | Out-Null
         Get-File $Models[$name] "$out.part"
         Move-Item -LiteralPath "$out.part" -Destination $out -Force
+        $script:Installed.models += $name
     }
 }
 
@@ -230,6 +236,19 @@ $models = @{
 }
 
 function Stop-WithError([string]$msg) { Write-Host $msg -ForegroundColor Red; exit 1 }
+
+# What the setup and these commands installed themselves, as opposed to what was already on the PC.
+$installedFile = Join-Path $PSScriptRoot 'stemtools.installed.json'
+function Get-Installed {
+    $had = @{ tools = @(); models = @(); uvr = $false }
+    try {
+        $saved = Get-Content -LiteralPath $installedFile -Raw -ErrorAction Stop | ConvertFrom-Json
+        $had.tools  = @($saved.tools | Where-Object { $_ })
+        $had.models = @($saved.models | Where-Object { $_ })
+        $had.uvr    = [bool]$saved.uvr
+    } catch {}
+    $had
+}
 
 # A link typed at the prompt can contain "&" (after the command, cmd cuts the line there).
 function Get-Link {
@@ -403,6 +422,9 @@ function Split-Song($file) {
                 & curl.exe -fL --retry 3 -# -o "$ckpt.part" "$from/$ckptName"
                 if ($LASTEXITCODE -ne 0) { Stop-WithError "The $what model could not be downloaded." }
                 Move-Item -LiteralPath "$ckpt.part" -Destination $ckpt -Force
+                $had = Get-Installed
+                $had.models = @(@($had.models) + $ckptName | Select-Object -Unique)
+                try { $had | ConvertTo-Json | Set-Content -LiteralPath $installedFile -Encoding UTF8 } catch {}
             }
             # UVR knows a model by the MD5 of its last 10,000 KiB; this file tells it which settings to use.
             $stream = [IO.File]::OpenRead($ckpt)
@@ -666,7 +688,100 @@ function Split-Song($file) {
     if (-not $env:STEMSPLIT_NOOPEN) { Start-Process explorer.exe -ArgumentList "`"$out`"" }
 }
 
+# Takes off what the setup and these commands installed. Files are removed one by one by name and
+# folders only when they are empty, so downloads and stems are never touched.
+function Uninstall-StemTools {
+    $bin = $PSScriptRoot
+    $had = Get-Installed
+    $uvrDir = $null
+    if ($cfg.uvrCli) { $uvrDir = Split-Path -Parent $cfg.uvrCli }
+
+    $files = @()
+    if ($uvrDir) {
+        $mdx  = Join-Path $uvrDir 'models\MDX_Net_Models'
+        $data = Join-Path $mdx 'model_data'
+        $settings = @{
+            'gilliaan_bsroformer_bowedstrings_v2.ckpt'      = 'gilliaan_bsroformer_bowedstrings_v2.yaml'
+            'mvsep_mega_model_bs_roformer_53_stems_v1.ckpt' = 'mvsep_mega_model_bs_roformer_53_stems.yaml'
+        }
+        foreach ($m in $had.models) {
+            if ($m -notmatch '^[\w.\-]+\.ckpt$') { continue }
+            $files += (Join-Path $mdx $m), (Join-Path $mdx "$m.part")
+            $yaml = $settings[$m]
+            if (-not $yaml) { continue }
+            $files += Join-Path $data "mdx_c_configs\$yaml"
+            $files += @(Get-ChildItem -LiteralPath $data -File -Filter '*.json' -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -match '^[0-9a-f]{32}\.json$' -and $_.Length -lt 1000 -and ([IO.File]::ReadAllText($_.FullName)).Contains("`"$yaml`"") } |
+                ForEach-Object { $_.FullName })
+        }
+    }
+    $models = @($files | Where-Object { $_ -like '*.ckpt' -and (Test-Path -LiteralPath $_ -PathType Leaf) })
+    foreach ($name in 'audiodownload.cmd', 'videodownload.cmd', 'stemsplit.cmd', 'stemdownload.cmd', 'link2stems.cmd',
+                      'stemtools.ps1', 'stemtools.config.json', 'stemtools.timing.json', 'stemtools.installed.json') {
+        $files += Join-Path $bin $name
+    }
+    $uninstaller = $null
+    if ($had.uvr -and $uvrDir) {
+        $uninstaller = Join-Path $uvrDir 'unins000.exe'
+        if (-not (Test-Path -LiteralPath $uninstaller -PathType Leaf)) { $uninstaller = $null }
+    }
+    $programs = @{ 'yt-dlp.yt-dlp' = 'yt-dlp'; 'Gyan.FFmpeg' = 'ffmpeg'; 'DenoLand.Deno' = 'deno' }
+    $tools = @($had.tools | Where-Object { $programs.ContainsKey($_) })
+    $kept = @()
+    if (-not $uninstaller -and $uvrDir -and (Test-Path -LiteralPath $uvrDir)) { $kept += 'Ultimate Vocal Remover' }
+    foreach ($id in $programs.Keys) {
+        if ($tools -notcontains $id -and (Get-Command $programs[$id] -ErrorAction SilentlyContinue)) { $kept += $programs[$id] }
+    }
+
+    Write-Host 'This removes link2stems from this PC:'
+    Write-Host "  the commands in $bin"
+    if ($models.Count) {
+        $size = [math]::Round((($models | ForEach-Object { (Get-Item -LiteralPath $_).Length }) | Measure-Object -Sum).Sum / 1GB, 1)
+        Write-Host "  $($models.Count) separation models ($size GB)"
+    }
+    if ($uninstaller) { Write-Host '  Ultimate Vocal Remover 6' }
+    foreach ($id in $tools) { Write-Host "  $($programs[$id])" }
+    Write-Host 'Your downloads and stems stay where they are:'
+    foreach ($d in $cfg.audioDir, $cfg.videoDir, $cfg.stemsDir | Select-Object -Unique) { Write-Host "  $d" }
+    if ($kept.Count) { Write-Host "Also staying, because the setup did not install them: $($kept -join ', ')" }
+    Write-Host ''
+    if ($Rest -notcontains '--yes' -and (Read-Host 'Type y and press Enter to go ahead').Trim() -ne 'y') {
+        Write-Host 'Nothing was removed.'
+        return
+    }
+
+    foreach ($f in $files) {
+        if (Test-Path -LiteralPath $f -PathType Leaf) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+    }
+    if ($uninstaller) {
+        Write-Host 'Removing Ultimate Vocal Remover...'
+        Start-Process -FilePath $uninstaller -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+    }
+    foreach ($id in $tools) {
+        Write-Host "Removing $($programs[$id])..."
+        & winget uninstall --id $id -e --silent *> $null
+        if ($LASTEXITCODE -ne 0) { Write-Host "  $($programs[$id]) could not be removed; take it off in Windows Settings > Apps." }
+    }
+
+    # Delete() only removes a folder that is empty.
+    $folders = @($bin, $cfg.audioDir, $cfg.videoDir, $cfg.stemsDir)
+    if ((Split-Path -Leaf (Split-Path -Parent $bin)) -eq 'StemTools') { $folders += Split-Path -Parent $bin }
+    foreach ($d in $folders) {
+        if ($d -and (Test-Path -LiteralPath $d -PathType Container)) { try { [IO.Directory]::Delete($d) } catch {} }
+    }
+    if (-not (Test-Path -LiteralPath $bin)) {
+        $entries = @([Environment]::GetEnvironmentVariable('Path', 'User') -split ';' | Where-Object { $_ })
+        $rest = @($entries | Where-Object { $_.TrimEnd('\') -ine $bin.TrimEnd('\') })
+        if ($rest.Count -ne $entries.Count) { [Environment]::SetEnvironmentVariable('Path', ($rest -join ';'), 'User') }
+    }
+    Write-Host 'link2stems is uninstalled.'
+}
+
 switch ($Command) {
+    'link2stems' {
+        if ($Rest.Count -lt 1 -or $Rest[0] -ne 'uninstall') { Stop-WithError 'To uninstall: link2stems uninstall' }
+        Uninstall-StemTools
+    }
     'audio' { Get-Audio (Get-Link) }
     'video' { Get-Video (Get-Link) }
     'split' { Split-Song (Resolve-Song $arg) }
@@ -686,6 +801,7 @@ $Wrappers = @{
     'videodownload.cmd' = 'video'
     'stemsplit.cmd'     = 'split'
     'stemdownload.cmd'  = 'stemdownload'
+    'link2stems.cmd'    = 'link2stems'
 }
 
 function Write-Commands([string]$cli) {
@@ -698,9 +814,21 @@ function Write-Commands([string]$cli) {
     [IO.File]::WriteAllText((Join-Path $BinDir 'stemtools.config.json'), $config, (New-Object Text.UTF8Encoding($false)))
 
     foreach ($name in $Wrappers.Keys) {
-        $body = "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0stemtools.ps1`" $($Wrappers[$name]) %*`r`n"
+        # The uninstall deletes this file while it runs; "(goto)" ends it without reading the file again.
+        $end = if ($name -eq 'link2stems.cmd') { ' & (goto) 2>nul' } else { '' }
+        $body = "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0stemtools.ps1`" $($Wrappers[$name]) %*$end`r`n"
         [IO.File]::WriteAllText((Join-Path $BinDir $name), $body, [Text.Encoding]::ASCII)
     }
+
+    $file = Join-Path $BinDir 'stemtools.installed.json'
+    $had = $null
+    try { $had = Get-Content -LiteralPath $file -Raw -ErrorAction Stop | ConvertFrom-Json } catch {}
+    $record = [ordered]@{
+        tools  = @(@($had.tools) + $script:Installed.tools | Where-Object { $_ } | Select-Object -Unique)
+        models = @(@($had.models) + $script:Installed.models | Where-Object { $_ } | Select-Object -Unique)
+        uvr    = [bool]($had.uvr -or $script:Installed.uvr)
+    } | ConvertTo-Json
+    [IO.File]::WriteAllText($file, $record, (New-Object Text.UTF8Encoding($false)))
     Write-Log "  commands: written to $BinDir"
 }
 
