@@ -273,35 +273,41 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
     def save(path, stem):
         shutil.move(str(path), str(out / f"{base} ({stem}).wav"))
 
+    def start_clock(line):
+        """Shows a line with the time since the split started ticking at its end.
+        Returns the function that stops it."""
+        if not sys.stdout.isatty():
+            print(line, flush=True)
+            return lambda: None
+        done = threading.Event()
+
+        def tick():
+            while True:
+                minutes, seconds = divmod(int(time.time() - split_started), 60)
+                print(f"\r{line}  {minutes}:{seconds:02d} ", end="", flush=True)
+                if done.wait(0.5):
+                    return
+
+        clock = threading.Thread(target=tick, daemon=True)
+        clock.start()
+
+        def stop():
+            done.set()
+            clock.join()
+            print(flush=True)
+        return stop
+
     with tempfile.TemporaryDirectory(prefix="stemsplit-") as work:
         work = Path(work)
 
         def step(number, label, model, input_path):
             number += first_step
-            line = f"  {number}/{step_count}  {label}"
             folder = work / f"step{number}"
-            if not sys.stdout.isatty():
-                print(line, flush=True)
-                run_model(cfg, model, input_path, folder)
-                return folder
-            # The time since the split started ticks at the end of the line while the model runs.
-            done = threading.Event()
-
-            def tick():
-                while True:
-                    minutes, seconds = divmod(int(time.time() - split_started), 60)
-                    print(f"\r{line}  {minutes}:{seconds:02d} ", end="", flush=True)
-                    if done.wait(0.5):
-                        return
-
-            clock = threading.Thread(target=tick, daemon=True)
-            clock.start()
+            stop_clock = start_clock(f"  {number}/{step_count}  {label}")
             try:
                 run_model(cfg, model, input_path, folder)
             finally:
-                done.set()
-                clock.join()
-                print(flush=True)
+                stop_clock()
             return folder
 
         step_count = 4
@@ -366,6 +372,8 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
             count = len(playing)
             if not count:
                 return leftover
+            # No model runs here, but on a long song this takes a while.
+            stop_clock = start_clock("  Sharing out the rest of the orchestra")
 
             # Loudness is averaged over 0.6 s so the gain moves too slowly to be heard as static.
             # The average runs 0.3 s (13230 samples) late, so the leftover is held back to match.
@@ -394,7 +402,9 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
                 fail("ffmpeg could not share the leftover orchestra between the sections.")
             for i, path in enumerate(playing, 1):
                 os.replace(combine(path, shares[i - 1], work / f"joined{i}.wav"), path)
-            return take_out(leftover, shares, work / "unclaimed.wav")
+            unclaimed = take_out(leftover, shares, work / "unclaimed.wav")
+            stop_clock()
+            return unclaimed
 
         chain_from, first_step, percussion = source, 0, None
         if orch_split:
@@ -500,6 +510,7 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
     # A stem above -30 dB for less than a second in total is folded into Other. So is one that
     # never gets going: even its loudest 5 seconds are more than 18 dB quieter than the song.
     full_song = next(p for p in out.iterdir() if p.name.startswith("# Full Song - "))
+    stop_clock = start_clock("  Checking the stems")
     song_level = -20.0
     text = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(full_song), "-af", "volumedetect",
                            "-f", "null", "-"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT
@@ -529,6 +540,8 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
         os.replace(merged, other)
         for stem in fold:
             (out / f"{base} ({stem}).wav").unlink()
+    stop_clock()
+    if fold:
         if empty:
             print(f"  Nothing in: {', '.join(empty)} (folded into Other)")
         if faint:
