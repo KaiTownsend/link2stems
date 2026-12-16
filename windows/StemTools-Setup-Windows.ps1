@@ -454,23 +454,59 @@ function Split-Song($file) {
                 if ($LASTEXITCODE -ne 0) { Stop-WithError 'ffmpeg could not take the stems out of the song.' }
             }
 
-            # A section heard for under 3% of the song is taken for stray sound and goes in with
-            # the orchestral sound no section claimed. Returns the file with both.
-            function Add-StraySections($unsorted) {
+            # With the sections out, the orchestra model still finds sound, mostly the sections' own
+            # distant or bright part. Each moment of it goes to the sections playing at that moment,
+            # by how loud each one is, and never more than half as loud as the section itself.
+            # A section heard for under 3% of the song is taken for stray sound and joins the
+            # leftover first. Returns the file with what no section claimed.
+            function Join-Sections($leftover) {
                 $level = -20.0
                 $m = [regex]::Match((& ffmpeg -hide_banner -nostats -i $mix -af volumedetect -f null - 2>&1 | Out-String), 'mean_volume: (-?[\d.]+) dB')
                 if ($m.Success) { $level = [double]$m.Groups[1].Value }
-                $stray = @()
+                $playing = @(); $stray = @()
                 foreach ($name in $sections.Keys) {
                     $path = Join-Path $out "$base ($name).wav"
                     if ((Get-Loud $path ($level - 15)).Share -lt 0.03) {
-                        $unsorted = (Merge-Audio $unsorted $path $false (Join-Path $work "with-$name.wav")).FullName
+                        $leftover = (Merge-Audio $leftover $path $false (Join-Path $work "with-$name.wav")).FullName
                         Remove-Item -LiteralPath $path -Force
                         $stray += $name
                     }
+                    else { $playing += $path }
                 }
                 if ($stray.Count -gt 0) { Write-Host "  Hardly any: $($stray -join ', ') (moved to Unsorted Orchestra)" }
-                $unsorted
+                $count = $playing.Count
+                if ($count -eq 0) { return $leftover }
+
+                # Loudness is averaged over 0.6 s so the gain moves too slowly to be heard as static.
+                # The average runs 0.3 s (13230 samples) late, so the leftover is held back to match.
+                $floor = [Math]::Pow(10, ($level - 25) / 20).ToString('0.######', [Globalization.CultureInfo]::InvariantCulture)
+                $power = "apad=pad_len=13230,aeval='(val(0)*val(0)+val(1)*val(1))/2':c=mono,aformat=sample_fmts=dblp"
+                $inputs = @('-i', $leftover)
+                $graph = "aevalsrc='(1-abs(t-0.3)/0.3)/13230':d=0.6:s=44100,aformat=sample_fmts=dblp,asplit=$($count + 1)$((0..$count | ForEach-Object { "[k$_]" }) -join '');"
+                $graph += "[0:a]asplit[a][b];[a]adelay=13230S:all=1[r];[b]$power[p0];[p0][k0]afir=gtype=none[e0];"
+                $labels = '[r]'; $total = "$floor+2*sqrt(max(val($($count + 2)),0))"
+                for ($i = 1; $i -le $count; $i++) {
+                    $inputs += '-i'; $inputs += $playing[$i - 1]
+                    $graph += "[$($i):a]$power[p$i];[p$i][k$i]afir=gtype=none[e$i];"
+                    $labels += "[e$i]"; $total += "+sqrt(max(val($($i + 1)),0))"
+                }
+                $shares = @(); $exprs = @(); $maps = @(); $split = ''
+                for ($i = 1; $i -le $count; $i++) {
+                    foreach ($ch in 0, 1) { $exprs += "val($ch)*sqrt(max(val($($i + 1)),0))/($total)" }
+                    $shares += (Join-Path $work "share$i.wav")
+                    $split += "[all$i]pan=stereo|c0=c$(2 * $i - 2)|c1=c$(2 * $i - 1)[s$i];"
+                    $maps += '-map', "[s$i]", '-c:a', 'pcm_f32le', $shares[-1]
+                }
+                $graph += "$($labels)[e0]amerge=inputs=$($count + 2),aeval='$($exprs -join '|')',atrim=start_sample=13230,asetpts=N/SR/TB,"
+                $graph += "asplit=$count$((1..$count | ForEach-Object { "[all$_]" }) -join '');$($split.TrimEnd(';'))"
+                & ffmpeg -v error -y @inputs -filter_complex $graph @maps | Out-Null
+                if ($LASTEXITCODE -ne 0) { Stop-WithError 'ffmpeg could not share the leftover orchestra between the sections.' }
+                for ($i = 1; $i -le $count; $i++) {
+                    Move-Item -LiteralPath (Merge-Audio $playing[$i - 1] $shares[$i - 1] $false (Join-Path $work "joined$i.wav")).FullName -Destination $playing[$i - 1] -Force
+                }
+                $unclaimed = Join-Path $work 'unclaimed.wav'
+                Remove-Stems $leftover $shares $unclaimed | Out-Null
+                $unclaimed
             }
 
             $sections = [ordered]@{ 'Strings' = 'Bowed Strings'; 'Brass' = 'Brass'; 'Woodwinds' = 'Woodwind' }
@@ -495,7 +531,7 @@ function Split-Song($file) {
                 Remove-Stems $left ($more + $kit.FullName) $rest
                 Save-Stem (Merge-Audio $percussion.FullName $kit.FullName $false (Join-Path $work 'drums.wav')) 'Drums'
                 $d = Invoke-Step 3 'Rest of the orchestra' $models.Orchestra $rest
-                Save-Stem (Get-Item -LiteralPath (Add-StraySections (Get-StemFile $d 'Orchestra').FullName)) 'Unsorted Orchestra'
+                Save-Stem (Get-Item -LiteralPath (Join-Sections (Get-StemFile $d 'Orchestra').FullName)) 'Unsorted Orchestra'
                 Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
             }
             else {
@@ -539,7 +575,7 @@ function Split-Song($file) {
                 Save-Stem $synth 'Synth'
                 $d = Invoke-Step 7 'Orchestra' $models.Orchestra $noSynth.FullName
             }
-            if ($orchSplit) { Save-Stem (Get-Item -LiteralPath (Add-StraySections (Get-StemFile $d 'Orchestra').FullName)) 'Unsorted Orchestra' }
+            if ($orchSplit) { Save-Stem (Get-Item -LiteralPath (Join-Sections (Get-StemFile $d 'Orchestra').FullName)) 'Unsorted Orchestra' }
             else { Save-Stem (Get-StemFile $d 'Orchestra') 'Orchestra' }
             Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
         }

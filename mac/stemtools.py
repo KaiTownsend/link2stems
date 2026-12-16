@@ -315,9 +315,12 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
                 fail("ffmpeg could not take the stems out of the song.")
             return out_path
 
-        def add_stray_sections(unsorted):
-            """A section heard for under 3% of the song is taken for stray sound and goes in with
-            the orchestral sound no section claimed. Returns the file with both."""
+        def join_sections(leftover):
+            """With the sections out, the orchestra model still finds sound, mostly the sections' own
+            distant or bright part. Each moment of it goes to the sections playing at that moment,
+            by how loud each one is, and never more than half as loud as the section itself.
+            A section heard for under 3% of the song is taken for stray sound and joins the
+            leftover first. Returns the file with what no section claimed."""
             level = -20.0
             text = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(mix), "-af", "volumedetect",
                                    "-f", "null", "-"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT
@@ -325,16 +328,49 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
             found_level = re.search(r"mean_volume: (-?[\d.]+) dB", text)
             if found_level:
                 level = float(found_level.group(1))
-            stray = []
+            playing, stray = [], []
             for name in sections:
                 path = out / f"{base} ({name}).wav"
                 if loud(path, level - 15)[1] < 0.03:
-                    unsorted = combine(unsorted, path, work / f"with-{name}.wav")
+                    leftover = combine(leftover, path, work / f"with-{name}.wav")
                     path.unlink()
                     stray.append(name)
+                else:
+                    playing.append(path)
             if stray:
                 print(f"  Hardly any: {', '.join(stray)} (moved to Unsorted Orchestra)")
-            return unsorted
+            count = len(playing)
+            if not count:
+                return leftover
+
+            # Loudness is averaged over 0.6 s so the gain moves too slowly to be heard as static.
+            # The average runs 0.3 s (13230 samples) late, so the leftover is held back to match.
+            floor = f"{10 ** ((level - 25) / 20):.6f}"
+            power = "apad=pad_len=13230,aeval='(val(0)*val(0)+val(1)*val(1))/2':c=mono,aformat=sample_fmts=dblp"
+            command = ["ffmpeg", "-v", "error", "-y", "-i", str(leftover)]
+            graph = ("aevalsrc='(1-abs(t-0.3)/0.3)/13230':d=0.6:s=44100,aformat=sample_fmts=dblp,"
+                     f"asplit={count + 1}" + "".join(f"[k{i}]" for i in range(count + 1)) + ";"
+                     f"[0:a]asplit[a][b];[a]adelay=13230S:all=1[r];[b]{power}[p0];[p0][k0]afir=gtype=none[e0];")
+            labels, total = "[r]", f"{floor}+2*sqrt(max(val({count + 2}),0))"
+            for i, path in enumerate(playing, 1):
+                command += ["-i", str(path)]
+                graph += f"[{i}:a]{power}[p{i}];[p{i}][k{i}]afir=gtype=none[e{i}];"
+                labels += f"[e{i}]"
+                total += f"+sqrt(max(val({i + 1}),0))"
+            shares, exprs, maps, split = [], [], [], []
+            for i in range(1, count + 1):
+                exprs += [f"val({ch})*sqrt(max(val({i + 1}),0))/({total})" for ch in (0, 1)]
+                shares.append(work / f"share{i}.wav")
+                split.append(f"[all{i}]pan=stereo|c0=c{2 * i - 2}|c1=c{2 * i - 1}[s{i}]")
+                maps += ["-map", f"[s{i}]", "-c:a", "pcm_f32le", str(shares[-1])]
+            graph += (f"{labels}[e0]amerge=inputs={count + 2},aeval='{'|'.join(exprs)}',"
+                      f"atrim=start_sample=13230,asetpts=N/SR/TB,asplit={count}"
+                      + "".join(f"[all{i}]" for i in range(1, count + 1)) + ";" + ";".join(split))
+            if subprocess.run(command + ["-filter_complex", graph] + maps).returncode != 0:
+                fail("ffmpeg could not share the leftover orchestra between the sections.")
+            for i, path in enumerate(playing, 1):
+                os.replace(combine(path, shares[i - 1], work / f"joined{i}.wav"), path)
+            return take_out(leftover, shares, work / "unclaimed.wav")
 
         chain_from, first_step, percussion = source, 0, None
         if orch_split:
@@ -360,7 +396,7 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
                 rest = take_out(left, more + [kit], work / "no-sections.wav")
                 save(combine(percussion, kit, work / "drums.wav"), "Drums")
                 folder = step(3, "Rest of the orchestra", ORCHESTRA, rest)
-                save(add_stray_sections(stem_file(folder, "Orchestra")), "Unsorted Orchestra")
+                save(join_sections(stem_file(folder, "Orchestra")), "Unsorted Orchestra")
                 save(stem_file(folder, "No Orchestra"), "Other")
             else:
                 chain_from = take_out(left, more, work / "no-sections.wav")
@@ -398,7 +434,7 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
                 save(synth, "Synth")
                 folder = step(7, "Orchestra", ORCHESTRA, no_synth)
             if orch_split:
-                save(add_stray_sections(stem_file(folder, "Orchestra")), "Unsorted Orchestra")
+                save(join_sections(stem_file(folder, "Orchestra")), "Unsorted Orchestra")
             else:
                 save(stem_file(folder, "Orchestra"), "Orchestra")
             save(stem_file(folder, "No Orchestra"), "Other")
