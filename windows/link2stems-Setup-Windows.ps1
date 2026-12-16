@@ -335,9 +335,17 @@ function Split-Song($file) {
 
     $base = $file.BaseName
     # The tags go in the folder's name, so splitting a song again another way keeps both.
-    $folder = $base
-    if ($tags.Count -gt 0) { $folder = "$base ($(($tags | ForEach-Object { $_.TrimStart('-') }) -join ', '))" }
-    $out  = Join-Path $cfg.stemsDir $folder
+    $suffix = ''
+    if ($tags.Count -gt 0) { $suffix = " ($(($tags | ForEach-Object { $_.TrimStart('-') }) -join ', '))" }
+    # Windows programs cannot open a path of more than 259 characters. The song's name is in the
+    # folder and in every file, so a long one is shortened: "[Official Video]" and the like go
+    # first, then the end. 34 is the longest stem label plus ".wav.asd", which Ableton adds.
+    $room = [Math]::Max(20, [Math]::Floor((259 - $cfg.stemsDir.Length - $suffix.Length - 34) / 2))
+    if ($base.Length -gt $room) { $base = ($base -replace '(?i)\s*[\[(][^\])]*(official|video|audio|lyric|visuali[sz]er)[^\])]*[\])]', '').Trim() }
+    if ($base.Length -gt $room) { $base = $base.Substring(0, $room) }
+    $base = $base.TrimEnd(' ', '-', '.', ',', '(', '[')
+    if (-not $base) { $base = 'Song' }
+    $out  = Join-Path $cfg.stemsDir "$base$suffix"
     # A stem from an earlier split that another program has open cannot be replaced.
     foreach ($old in @(Get-ChildItem -LiteralPath $out -File -Filter '*.wav' -ErrorAction SilentlyContinue)) {
         try { $old.Open('Open', 'ReadWrite', 'None').Dispose() }
