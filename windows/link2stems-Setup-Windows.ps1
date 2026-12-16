@@ -1,6 +1,6 @@
 <#
-StemTools setup
-===============
+link2stems setup
+================
 Sets up four commands that work from any cmd window ("link2stems uninstall" removes them):
 
   audiodownload <link>   best audio from a YouTube link, as WAV
@@ -14,17 +14,17 @@ Vocal Remover 6 and six separation models. Running it again updates an
 existing install.
 
 Run it straight from the web (this opens the setup window):
-  powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/KaiTownsend/link2stems/main/windows/StemTools-Setup-Windows.ps1 | iex"
+  powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/KaiTownsend/link2stems/main/windows/link2stems-Setup-Windows.ps1 | iex"
 Or from a saved copy, without the window:
-  powershell -ExecutionPolicy Bypass -File StemTools-Setup-Windows.ps1 -NoGui `
+  powershell -ExecutionPolicy Bypass -File link2stems-Setup-Windows.ps1 -NoGui `
       -AudioDir D:\a -VideoDir D:\v -StemsDir D:\s -BinDir C:\tools
 Add -DryRun to see what it would do without changing anything.
 #>
 param(
-    [string]$AudioDir = 'C:\StemTools\audio',
-    [string]$VideoDir = 'C:\StemTools\video',
-    [string]$StemsDir = 'C:\StemTools\stems',
-    [string]$BinDir   = 'C:\StemTools\bin',
+    [string]$AudioDir = 'C:\link2stems\audio',
+    [string]$VideoDir = 'C:\link2stems\video',
+    [string]$StemsDir = 'C:\link2stems\stems',
+    [string]$BinDir   = 'C:\link2stems\bin',
     [switch]$NoGui,
     [switch]$DryRun,
     [switch]$SelfTest
@@ -53,7 +53,10 @@ try {
     $existing = Get-Command 'stemsplit.cmd' -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($existing) {
         $oldBin = Split-Path -Parent $existing.Source
-        $old = Get-Content -LiteralPath (Join-Path $oldBin 'stemtools.config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        # Installs from before the rename keep their settings in stemtools.config.json.
+        $oldConfig = Join-Path $oldBin 'link2stems.config.json'
+        if (-not (Test-Path -LiteralPath $oldConfig)) { $oldConfig = Join-Path $oldBin 'stemtools.config.json' }
+        $old = Get-Content -LiteralPath $oldConfig -Raw -Encoding UTF8 | ConvertFrom-Json
         if (-not $PSBoundParameters.ContainsKey('AudioDir') -and $old.audioDir) { $AudioDir = $old.audioDir }
         if (-not $PSBoundParameters.ContainsKey('VideoDir') -and $old.videoDir) { $VideoDir = $old.videoDir }
         if (-not $PSBoundParameters.ContainsKey('StemsDir') -and $old.stemsDir) { $StemsDir = $old.stemsDir }
@@ -154,7 +157,7 @@ function Install-Uvr {
         Write-Log "  UVR: MISSING, would install the $($build.Name) build: $($build.Files -join ', ')"
         return $null
     }
-    $tmp = Join-Path $env:TEMP ('stemtools-uvr-' + [guid]::NewGuid().ToString('N'))
+    $tmp = Join-Path $env:TEMP ('link2stems-uvr-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path $tmp | Out-Null
     try {
         Write-Log "  UVR: downloading the $($build.Name) build (about 2 GB, this takes a while) ..."
@@ -210,24 +213,26 @@ function Add-ToUserPath([string]$dir) {
 
 # ------------------------------------------------- the files that get written ---
 $ToolScript = @'
-# StemTools: audiodownload / videodownload / stemsplit / stemdownload
+# link2stems: audiodownload / videodownload / stemsplit / stemdownload
 param([string]$Command, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)
 
-$cfg = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'stemtools.config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-$orchFirst  = @($Rest) -contains '--orchnosynth'
-$skipEmpty  = @($Rest) -contains '--skipempty'
-$noVocal    = @($Rest) -contains '--novocal'
-$orchOnly   = @($Rest) -contains '--orchonly'
-$orchSplit  = $orchOnly -or $orchFirst -or (@($Rest) -contains '--orch')
+$cfg = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'link2stems.config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$known = '--orch', '--orchfirst', '--orchonly', '--novocal', '--skipempty'
+$tags = @($known | Where-Object { @($Rest) -contains $_ })
+$orchFirst  = $tags -contains '--orchfirst'
+$skipEmpty  = $tags -contains '--skipempty'
+$noVocal    = $tags -contains '--novocal'
+$orchOnly   = $tags -contains '--orchonly'
+$orchSplit  = $orchOnly -or $orchFirst -or ($tags -contains '--orch')
 $synthFirst = $orchSplit -and -not $orchFirst
-$Rest = @($Rest | Where-Object { $_ -notin '--orchnosynth', '--skipempty', '--novocal', '--orch', '--orchonly' })
+$Rest = @($Rest | Where-Object { $_ -and $_ -notin $known })
 $arg = (($Rest -join ' ').Trim()).Trim('"')
 $audioExt = '.wav', '.flac', '.mp3', '.m4a', '.aiff', '.aif', '.ogg', '.opus'
 
 # Each step keeps its remainder, so the stems still add up to the original mix.
 # The orchestra is only looked for with --orch. The synth and orchestra models both
 # take most of what they are given, so the one that runs first wins: synth
-# with --orch, orchestra with --orchnosynth.
+# with --orch, orchestra with --orchfirst.
 $models = @{
     FourStem      = '4S-SCNet-XL-ZFTurbo'
     Keys          = 'xlance_key_mss.ckpt'
@@ -239,13 +244,31 @@ $models = @{
 
 function Stop-WithError([string]$msg) { Write-Host $msg -ForegroundColor Red; exit 1 }
 
-if ($Command -ne 'link2stems') {
-    $unknown = @($Rest | Where-Object { $_ -like '--*' })
-    if ($unknown.Count -gt 0) { Stop-WithError "The tag `"$($unknown[0])`" doesn't exist." }
+function Show-Help {
+    foreach ($line in @(
+        'link2stems',
+        '',
+        '  audiodownload <link>     save a YouTube link''s audio as WAV',
+        '  videodownload <link>     save a YouTube link as MP4',
+        '  stemdownload <link>      download a song and split it into stems',
+        '  stemsplit [song name]    split a song you already downloaded (the newest one if no name)',
+        '',
+        'Tags for stemdownload and stemsplit:',
+        '  --orch         also split the orchestra into Strings, Brass and Woodwinds',
+        '  --orchfirst    the same, for songs with few or no synths (the orchestra is found before the synths)',
+        '  --orchonly     only the orchestra and the drums',
+        '  --novocal      no Vocals stem, for songs without singing',
+        '  --skipempty    cut the silence before the music starts',
+        '',
+        '  link2stems uninstall     remove link2stems from this computer'
+    )) { Write-Host $line }
 }
+if (@($Rest) -contains '--help' -or ($Command -eq 'link2stems' -and $Rest.Count -eq 0)) { Show-Help; exit 0 }
+$unknown = @($Rest | Where-Object { $_ -like '--*' -and $_ -ne '--yes' })
+if ($unknown.Count -gt 0) { Stop-WithError "The tag `"$($unknown[0])`" doesn't exist. Type link2stems --help to see the tags." }
 
 # What the setup and these commands installed themselves, as opposed to what was already on the PC.
-$installedFile = Join-Path $PSScriptRoot 'stemtools.installed.json'
+$installedFile = Join-Path $PSScriptRoot 'link2stems.installed.json'
 function Get-Installed {
     $had = @{ tools = @(); models = @(); uvr = $false }
     try {
@@ -268,7 +291,7 @@ function Get-Link {
 function Get-Audio([string]$url) {
     New-Item -ItemType Directory -Force -Path $cfg.audioDir | Out-Null
     # yt-dlp writes the saved file's path here.
-    $pathFile = Join-Path $env:TEMP ('stemtools-' + [guid]::NewGuid().ToString('N') + '.txt')
+    $pathFile = Join-Path $env:TEMP ('link2stems-' + [guid]::NewGuid().ToString('N') + '.txt')
     yt-dlp --no-playlist --no-mtime -f 'bestaudio/best' -x --audio-format wav --print-to-file 'after_move:filepath' $pathFile -o (Join-Path $cfg.audioDir '%(title)s.%(ext)s') $url
     $code = $LASTEXITCODE
     $script:LastAudio = $null
@@ -308,16 +331,19 @@ function Resolve-Song([string]$query) {
 function Split-Song($file) {
     $uvr = $cfg.uvrCli
     if (-not (Test-Path -LiteralPath $uvr)) { Stop-WithError "UVR was not found at: $uvr" }
-    if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { Stop-WithError 'ffmpeg was not found. Run the StemTools setup again.' }
+    if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { Stop-WithError 'ffmpeg was not found. Run the link2stems setup again.' }
 
     $base = $file.BaseName
-    $out  = Join-Path $cfg.stemsDir $base
+    # The tags go in the folder's name, so splitting a song again another way keeps both.
+    $folder = $base
+    if ($tags.Count -gt 0) { $folder = "$base ($(($tags | ForEach-Object { $_.TrimStart('-') }) -join ', '))" }
+    $out  = Join-Path $cfg.stemsDir $folder
     # A stem from an earlier split that another program has open cannot be replaced.
     foreach ($old in @(Get-ChildItem -LiteralPath $out -File -Filter '*.wav' -ErrorAction SilentlyContinue)) {
         try { $old.Open('Open', 'ReadWrite', 'None').Dispose() }
         catch { Stop-WithError "'$($old.Name)' is open in another program (Ableton, for example). Close it there, then run this again." }
     }
-    $work = Join-Path $env:TEMP ('stemsplit-' + [guid]::NewGuid().ToString('N'))
+    $work = Join-Path $env:TEMP ('link2stems-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path $work, $out | Out-Null
     $started = Get-Date
 
@@ -459,7 +485,7 @@ function Split-Song($file) {
         Write-Host "Splitting: $($file.Name)"
         # The time estimate comes from how long the last split with the same number of steps took on
         # this computer, with half as much again added. Until there has been one, it is a cautious guess.
-        $timingFile = Join-Path $PSScriptRoot 'stemtools.timing.json'
+        $timingFile = Join-Path $PSScriptRoot 'link2stems.timing.json'
         $pace = @{}
         $paceKey = "$stepCount"
         if ($orchOnly) { $paceKey = 'orchonly' }
@@ -722,7 +748,7 @@ function Split-Song($file) {
 
 # Takes off what the setup and these commands installed. Files are removed one by one by name and
 # folders only when they are empty, so downloads and stems are never touched.
-function Uninstall-StemTools {
+function Uninstall-Link2Stems {
     $bin = $PSScriptRoot
     $had = Get-Installed
     $uvrDir = $null
@@ -749,6 +775,7 @@ function Uninstall-StemTools {
     }
     $models = @($files | Where-Object { $_ -like '*.ckpt' -and (Test-Path -LiteralPath $_ -PathType Leaf) })
     foreach ($name in 'audiodownload.cmd', 'videodownload.cmd', 'stemsplit.cmd', 'stemdownload.cmd', 'link2stems.cmd',
+                      'link2stems.ps1', 'link2stems.config.json', 'link2stems.timing.json', 'link2stems.installed.json',
                       'stemtools.ps1', 'stemtools.config.json', 'stemtools.timing.json', 'stemtools.installed.json') {
         $files += Join-Path $bin $name
     }
@@ -797,7 +824,7 @@ function Uninstall-StemTools {
 
     # Delete() only removes a folder that is empty.
     $folders = @($bin, $cfg.audioDir, $cfg.videoDir, $cfg.stemsDir)
-    if ((Split-Path -Leaf (Split-Path -Parent $bin)) -eq 'StemTools') { $folders += Split-Path -Parent $bin }
+    if ((Split-Path -Leaf (Split-Path -Parent $bin)) -in 'link2stems', 'StemTools') { $folders += Split-Path -Parent $bin }
     foreach ($d in $folders) {
         if ($d -and (Test-Path -LiteralPath $d -PathType Container)) { try { [IO.Directory]::Delete($d) } catch {} }
     }
@@ -811,8 +838,8 @@ function Uninstall-StemTools {
 
 switch ($Command) {
     'link2stems' {
-        if ($Rest.Count -lt 1 -or $Rest[0] -ne 'uninstall') { Stop-WithError 'To uninstall: link2stems uninstall' }
-        Uninstall-StemTools
+        if ($Rest[0] -ne 'uninstall') { Stop-WithError 'Type link2stems --help to see what there is.' }
+        Uninstall-Link2Stems
     }
     'audio' { Get-Audio (Get-Link) }
     'video' { Get-Video (Get-Link) }
@@ -824,7 +851,7 @@ switch ($Command) {
         }
         Split-Song (Get-Item -LiteralPath $script:LastAudio)
     }
-    default { Stop-WithError 'Commands: audiodownload, videodownload, stemsplit, stemdownload' }
+    default { Show-Help }
 }
 '@
 
@@ -840,19 +867,29 @@ function Write-Commands([string]$cli) {
     if ($DryRun) { Write-Log "  commands: would write $($Wrappers.Count) commands to $BinDir"; return }
     New-Item -ItemType Directory -Force -Path $BinDir, $AudioDir, $VideoDir, $StemsDir | Out-Null
 
-    [IO.File]::WriteAllText((Join-Path $BinDir 'stemtools.ps1'), $ToolScript, (New-Object Text.UTF8Encoding($true)))
+    [IO.File]::WriteAllText((Join-Path $BinDir 'link2stems.ps1'), $ToolScript, (New-Object Text.UTF8Encoding($true)))
 
     $config = [ordered]@{ audioDir = $AudioDir; videoDir = $VideoDir; stemsDir = $StemsDir; uvrCli = $cli } | ConvertTo-Json
-    [IO.File]::WriteAllText((Join-Path $BinDir 'stemtools.config.json'), $config, (New-Object Text.UTF8Encoding($false)))
+    [IO.File]::WriteAllText((Join-Path $BinDir 'link2stems.config.json'), $config, (New-Object Text.UTF8Encoding($false)))
 
     foreach ($name in $Wrappers.Keys) {
         # The uninstall deletes this file while it runs; "(goto)" ends it without reading the file again.
         $end = if ($name -eq 'link2stems.cmd') { ' & (goto) 2>nul' } else { '' }
-        $body = "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0stemtools.ps1`" $($Wrappers[$name]) %*$end`r`n"
+        $body = "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0link2stems.ps1`" $($Wrappers[$name]) %*$end`r`n"
         [IO.File]::WriteAllText((Join-Path $BinDir $name), $body, [Text.Encoding]::ASCII)
     }
 
-    $file = Join-Path $BinDir 'stemtools.installed.json'
+    # Files from before the rename are carried over under their new names.
+    foreach ($kind in 'installed', 'timing') {
+        $from = Join-Path $BinDir "stemtools.$kind.json"
+        $to   = Join-Path $BinDir "link2stems.$kind.json"
+        if ((Test-Path -LiteralPath $from) -and -not (Test-Path -LiteralPath $to)) { Move-Item -LiteralPath $from -Destination $to }
+    }
+    foreach ($name in 'stemtools.ps1', 'stemtools.config.json', 'stemtools.installed.json', 'stemtools.timing.json') {
+        Remove-Item -LiteralPath (Join-Path $BinDir $name) -Force -ErrorAction SilentlyContinue
+    }
+
+    $file = Join-Path $BinDir 'link2stems.installed.json'
     $had = $null
     try { $had = Get-Content -LiteralPath $file -Raw -ErrorAction Stop | ConvertFrom-Json } catch {}
     $record = [ordered]@{
@@ -867,7 +904,7 @@ function Write-Commands([string]$cli) {
 # ------------------------------------------------------------------- setup ---
 function Invoke-Setup {
     if ($DryRun) { Write-Log 'DRY RUN: nothing will be changed.' }
-    if ($script:Updating) { Write-Log 'StemTools is already set up here: updating it.' }
+    if ($script:Updating) { Write-Log 'link2stems is already set up here: updating it.' }
     Write-Log "Folders"
     Write-Log "  audio    $AudioDir"
     Write-Log "  video    $VideoDir"
@@ -900,7 +937,7 @@ function New-SetupForm {
     [System.Windows.Forms.Application]::EnableVisualStyles()
 
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'StemTools Setup'
+    $form.Text = 'link2stems Setup'
     $form.ClientSize = New-Object System.Drawing.Size(640, 520)
     $form.StartPosition = 'CenterScreen'
     $form.FormBorderStyle = 'FixedDialog'
@@ -980,7 +1017,7 @@ function New-SetupForm {
         $script:StemsDir = $script:Boxes[2].Text.Trim()
         $script:BinDir   = $script:Boxes[3].Text.Trim()
         if (@($script:AudioDir, $script:VideoDir, $script:StemsDir, $script:BinDir) -contains '') {
-            [System.Windows.Forms.MessageBox]::Show('Please fill in all four folders.', 'StemTools Setup') | Out-Null
+            [System.Windows.Forms.MessageBox]::Show('Please fill in all four folders.', 'link2stems Setup') | Out-Null
             return
         }
         $script:InstallButton.Enabled = $false

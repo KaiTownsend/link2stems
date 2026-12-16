@@ -7,7 +7,7 @@ This is a terminal-based stem splitter that can split Drums, Bass, Vocals, Keys,
 **Windows:** open **Command Prompt**, paste this line and press Enter:
 
 ```
-powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/KaiTownsend/link2stems/main/windows/StemTools-Setup-Windows.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/KaiTownsend/link2stems/main/windows/link2stems-Setup-Windows.ps1 | iex"
 ```
 
 A window opens. Keep the suggested folders or choose your own, then press **Install**.
@@ -15,7 +15,7 @@ A window opens. Keep the suggested folders or choose your own, then press **Inst
 **Mac:** open **Terminal**, paste this line and press Return:
 
 ```
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/KaiTownsend/link2stems/main/mac/StemTools-Setup-Mac.sh)"
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/KaiTownsend/link2stems/main/mac/link2stems-Setup-Mac.sh)"
 ```
 
 Press Return to accept each suggested folder, or type your own.
@@ -45,7 +45,7 @@ stemdownload https://www.youtube.com/watch?v=VIDEO_ID
 
 `stemsplit` works on songs you have already downloaded with `audiodownload` or `stemdownload`. On its own it splits the newest one. Add part of a song's name to pick another from your downloaded audio folder.
 
-Each song gets its own folder holding the stems and a copy of the full song. A stem with nothing, or very little, in it (Guitar on a song with no guitar, for example) is left out and folded into the Other stem. The folder opens when the split finishes.
+Each song gets its own folder holding the stems and a copy of the full song. Tags you used are added to the folder's name, so splitting a song again another way keeps both. A stem with nothing, or very little, in it (Guitar on a song with no guitar, for example) is left out and folded into the Other stem. The folder opens when the split finishes.
 
 ### Orchestral music: `--orch`
 
@@ -61,12 +61,12 @@ Orchestral sound that belongs to no single section is saved as Unsorted Orchestr
 
 The first time you use it, two more models are downloaded (1.7 GB together). A split takes two to three times as long as a non-orchestral one.
 
-### Orchestra with no synths: `--orchnosynth`
+### Orchestra with no synths: `--orchfirst`
 
-`--orch` finds the synths before the rest of the orchestra, which usually keeps synths from falling into the orchestra tracks. Use `--orchnosynth` when the song has an orchestra and few or no synths, so the orchestra is found first. Everything else is the same as `--orch`:
+`--orch` finds the synths before the rest of the orchestra, which usually keeps synths from falling into the orchestra tracks. Use `--orchfirst` when the song has an orchestra and few or no synths, so the orchestra is found first. Everything else is the same as `--orch`:
 
 ```
-stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orchnosynth
+stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orchfirst
 ```
 
 ### Only the orchestra: `--orchonly`
@@ -93,7 +93,7 @@ Add `--skipempty` to cut the silence before the music begins. The stems and the 
 stemdownload https://www.youtube.com/watch?v=VIDEO_ID --skipempty
 ```
 
-The options can be combined.
+The options can be combined. `link2stems --help` lists them in the terminal.
 
 ## Uninstalling
 

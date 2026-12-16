@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""StemTools for macOS: audiodownload / videodownload / stemsplit / stemdownload."""
+"""link2stems for macOS: audiodownload / videodownload / stemsplit / stemdownload."""
 import hashlib
 import json
 import os
@@ -18,7 +18,7 @@ AUDIO_EXT = {".wav", ".flac", ".mp3", ".m4a", ".aiff", ".aif", ".ogg", ".opus"}
 
 # Each step keeps its remainder, so the stems still add up to the original mix.
 # The synth and orchestra models both take most of what they are given, so the
-# one that runs first wins: synth with --orch, orchestra with --orchnosynth. The orchestra
+# one that runs first wins: synth with --orch, orchestra with --orchfirst. The orchestra
 # is only looked for with --orch.
 FOUR_STEM = "4S-SCNet-XL-ZFTurbo"
 KEYS = "xlance_key_mss.ckpt"
@@ -46,16 +46,16 @@ def ask_link():
 
 
 def load_config():
-    path = HERE / "stemtools.config.json"
+    path = HERE / "link2stems.config.json"
     if not path.is_file():
-        fail(f"Missing {path}. Run the StemTools setup again.")
+        fail(f"Missing {path}. Run the link2stems setup again.")
     with open(path, encoding="utf-8") as f:
         return json.load(f)
 
 
 def run_ytdlp(args):
     if not shutil.which("yt-dlp"):
-        fail("yt-dlp was not found. Run the StemTools setup again.")
+        fail("yt-dlp was not found. Run the link2stems setup again.")
     if subprocess.run(["yt-dlp", "--no-playlist", "--no-mtime", *args]).returncode != 0:
         fail("Download failed.")
 
@@ -64,7 +64,7 @@ def get_audio(cfg, url):
     out = Path(cfg["audioDir"])
     out.mkdir(parents=True, exist_ok=True)
     # yt-dlp writes the saved file's path here.
-    with tempfile.TemporaryDirectory(prefix="stemtools-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="link2stems-") as tmp:
         path_file = Path(tmp) / "path.txt"
         run_ytdlp(["-f", "bestaudio/best", "-x", "--audio-format", "wav",
                    "--print-to-file", "after_move:filepath", str(path_file),
@@ -196,7 +196,7 @@ def combine(first, second, out_path, subtract=False):
     (amix ignores the sign of a weight, so to subtract, the second file is
     inverted first.)"""
     if not shutil.which("ffmpeg"):
-        fail("ffmpeg was not found. Run the StemTools setup again.")
+        fail("ffmpeg was not found. Run the link2stems setup again.")
     graph = "amix=inputs=2:normalize=0"
     if subtract:
         graph = "[1:a]aeval='-val(ch)':c=same[inverted];[0:a][inverted]" + graph
@@ -254,11 +254,13 @@ def skip_silence(song, folder):
     return trimmed
 
 
-def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, orch_split=False, orch_only=False):
+def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, orch_split=False, orch_only=False, tags=()):
     if not Path(cfg["engineDir"], "uvr6").is_dir():
-        fail(f"The separation engine was not found in {cfg['engineDir']}. Run the StemTools setup again.")
+        fail(f"The separation engine was not found in {cfg['engineDir']}. Run the link2stems setup again.")
     base = song.stem
-    out = Path(cfg["stemsDir"]) / base
+    # The tags go in the folder's name, so splitting a song again another way keeps both.
+    folder_name = f"{base} ({', '.join(tag.lstrip('-') for tag in tags)})" if tags else base
+    out = Path(cfg["stemsDir"]) / folder_name
     out.mkdir(parents=True, exist_ok=True)
     started = time.time()
 
@@ -297,7 +299,7 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
             print(flush=True)
         return stop
 
-    with tempfile.TemporaryDirectory(prefix="stemsplit-") as work:
+    with tempfile.TemporaryDirectory(prefix="link2stems-") as work:
         work = Path(work)
 
         def step(number, label, model, input_path):
@@ -318,7 +320,7 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
         pace_key = "orchonly" if orch_only else str(step_count)
         # The time estimate comes from how long the last split with the same number of steps took on
         # this computer, with half as much again added. Until there has been one, it is a cautious guess.
-        timing_file = HERE / "stemtools.timing.json"
+        timing_file = HERE / "link2stems.timing.json"
         try:
             pace = json.loads(timing_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -559,21 +561,40 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
             subprocess.run([opener, str(out)])
 
 
+HELP = """link2stems
+
+  audiodownload <link>     save a YouTube link's audio as WAV
+  videodownload <link>     save a YouTube link as MP4
+  stemdownload <link>      download a song and split it into stems
+  stemsplit [song name]    split a song you already downloaded (the newest one if no name)
+
+Tags for stemdownload and stemsplit:
+  --orch         also split the orchestra into Strings, Brass and Woodwinds
+  --orchfirst    the same, for songs with few or no synths (the orchestra is found before the synths)
+  --orchonly     only the orchestra and the drums
+  --novocal      no Vocals stem, for songs without singing
+  --skipempty    cut the silence before the music starts
+
+  link2stems uninstall     remove link2stems from this computer"""
+
+
 def main():
-    if len(sys.argv) < 2:
-        fail("Commands: audiodownload, videodownload, stemsplit, stemdownload")
+    if len(sys.argv) < 2 or "--help" in sys.argv:
+        print(HELP)
+        return
     command = sys.argv[1]
     words = sys.argv[2:]
-    no_synth = "--orchnosynth" in words
+    no_synth = "--orchfirst" in words
     skip_empty = "--skipempty" in words
     no_vocal = "--novocal" in words
     orch_only = "--orchonly" in words
     orch_split = orch_only or no_synth or "--orch" in words
     synth_first = orch_split and not no_synth
-    switches = ("--orchnosynth", "--skipempty", "--novocal", "--orch", "--orchonly")
+    switches = ("--orch", "--orchfirst", "--orchonly", "--novocal", "--skipempty")
+    tags = [switch for switch in switches if switch in words]
     unknown = [word for word in words if word.startswith("--") and word not in switches]
     if unknown:
-        fail(f'The tag "{unknown[0]}" doesn\'t exist.')
+        fail(f'The tag "{unknown[0]}" doesn\'t exist. Type link2stems --help to see the tags.')
     arg = " ".join(word for word in words if word not in switches).strip().strip('"')
     cfg = load_config()
 
@@ -582,14 +603,14 @@ def main():
     elif command == "video":
         get_video(cfg, arg or ask_link())
     elif command == "split":
-        split_song(cfg, resolve_song(cfg, arg), synth_first, skip_empty, no_vocal, orch_split, orch_only)
+        split_song(cfg, resolve_song(cfg, arg), synth_first, skip_empty, no_vocal, orch_split, orch_only, tags)
     elif command == "stemdownload":
         song = get_audio(cfg, arg or ask_link())
         if song is None or not song.is_file():
             fail("The download finished but its file could not be found, so nothing was split.")
-        split_song(cfg, song, synth_first, skip_empty, no_vocal, orch_split, orch_only)
+        split_song(cfg, song, synth_first, skip_empty, no_vocal, orch_split, orch_only, tags)
     else:
-        fail("Commands: audiodownload, videodownload, stemsplit, stemdownload")
+        print(HELP)
 
 
 if __name__ == "__main__":

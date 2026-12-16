@@ -1,6 +1,6 @@
 #!/bin/bash
-# StemTools setup for macOS
-# =========================
+# link2stems setup for macOS
+# ==========================
 # Sets up four Terminal commands:
 #
 #   audiodownload <link>   best audio from a YouTube link, as WAV
@@ -13,7 +13,7 @@
 # updates an existing install.
 #
 # Run it in Terminal:
-#   bash StemTools-Setup-Mac.sh
+#   bash link2stems-Setup-Mac.sh
 # Options:
 #   --dry-run   show what would be done without changing anything
 #   --yes       accept the default folders without asking
@@ -75,33 +75,36 @@ if [ "$(uname -s)" != "Darwin" ] && [ "$DRY_RUN" -eq 0 ]; then
   stop "This setup is for macOS. Use the Windows line from the README instead."
 fi
 
-# When the setup is run straight from the web, stemtools.py is downloaded.
+# When the setup is run straight from the web, link2stems.py is downloaded.
 RAW_BASE="https://raw.githubusercontent.com/KaiTownsend/link2stems/main/mac"
-TOOL_SOURCE="$SCRIPT_DIR/stemtools.py"
+TOOL_SOURCE="$SCRIPT_DIR/link2stems.py"
 FETCHED_DIR=""
 if [ -z "$SCRIPT_DIR" ] || [ ! -f "$TOOL_SOURCE" ]; then
   FETCHED_DIR="$(mktemp -d)"
   trap 'rm -rf "$FETCHED_DIR"' EXIT
-  TOOL_SOURCE="$FETCHED_DIR/stemtools.py"
-  curl -fsSL -o "$TOOL_SOURCE" "$RAW_BASE/stemtools.py" || stop "stemtools.py is not beside this setup file and could not be downloaded."
+  TOOL_SOURCE="$FETCHED_DIR/link2stems.py"
+  curl -fsSL -o "$TOOL_SOURCE" "$RAW_BASE/link2stems.py" || stop "link2stems.py is not beside this setup file and could not be downloaded."
 fi
 
-say "StemTools setup for macOS"
+say "link2stems setup for macOS"
 [ "$DRY_RUN" -eq 1 ] && say "DRY RUN: nothing will be changed."
 say ""
 
-# Updating: when StemTools is already set up, suggest the folders it uses now.
-DEF_AUDIO="$HOME/StemTools/audio"
-DEF_VIDEO="$HOME/StemTools/video"
-DEF_STEMS="$HOME/StemTools/stems"
-DEF_BIN="$HOME/StemTools/bin"
-DEF_ENGINE="$HOME/StemTools/engine"
+# Updating: when link2stems is already set up, suggest the folders it uses now.
+DEF_AUDIO="$HOME/link2stems/audio"
+DEF_VIDEO="$HOME/link2stems/video"
+DEF_STEMS="$HOME/link2stems/stems"
+DEF_BIN="$HOME/link2stems/bin"
+DEF_ENGINE="$HOME/link2stems/engine"
 OLD_BIN="$DEF_BIN"
 if have stemsplit; then OLD_BIN="$(dirname "$(command -v stemsplit)")"; fi
-if [ -f "$OLD_BIN/stemtools.setup-answers" ]; then
-  say "StemTools is already set up here: updating it."
+# Installs from before the rename keep their answers in stemtools.setup-answers.
+OLD_ANSWERS="$OLD_BIN/link2stems.setup-answers"
+[ -f "$OLD_ANSWERS" ] || OLD_ANSWERS="$OLD_BIN/stemtools.setup-answers"
+if [ -f "$OLD_ANSWERS" ]; then
+  say "link2stems is already set up here: updating it."
   # shellcheck disable=SC1090
-  . "$OLD_BIN/stemtools.setup-answers"
+  . "$OLD_ANSWERS"
   DEF_AUDIO="${SAVED_AUDIO:-$DEF_AUDIO}"
   DEF_VIDEO="${SAVED_VIDEO:-$DEF_VIDEO}"
   DEF_STEMS="${SAVED_STEMS:-$DEF_STEMS}"
@@ -175,7 +178,7 @@ fi
 # --------------------------------------------------------- separation engine ---
 say ""
 say "Stem separator (Ultimate Vocal Remover $UVR_TAG, run from source)"
-if [ -f "$SRC_DIR/.stemtools-tag" ] && [ "$(cat "$SRC_DIR/.stemtools-tag")" = "$UVR_TAG" ]; then
+if [ "$(cat "$SRC_DIR/.link2stems-tag" "$SRC_DIR/.stemtools-tag" 2>/dev/null | head -n 1)" = "$UVR_TAG" ]; then
   say "  source: already there"
 elif [ "$DRY_RUN" -eq 1 ]; then
   say "  source: MISSING, would download $UVR_SOURCE"
@@ -185,7 +188,7 @@ else
   mkdir -p "$SRC_DIR"
   curl -L --fail -sS "$UVR_SOURCE" | tar -xz -C "$SRC_DIR" --strip-components=1
   [ -d "$SRC_DIR/uvr6" ] || stop "The UVR source did not unpack as expected."
-  printf '%s' "$UVR_TAG" > "$SRC_DIR/.stemtools-tag"
+  printf '%s' "$UVR_TAG" > "$SRC_DIR/.link2stems-tag"
 fi
 
 if [ -x "$PYTHON" ] && "$PYTHON" -c "import torch, yaml, einops" >/dev/null 2>&1; then
@@ -246,13 +249,18 @@ if [ "$DRY_RUN" -eq 1 ]; then
 fi
 
 mkdir -p "$AUDIO_DIR" "$VIDEO_DIR" "$STEMS_DIR" "$BIN_DIR" "$DATA_DIR"
-cp "$TOOL_SOURCE" "$BIN_DIR/stemtools.py"
+cp "$TOOL_SOURCE" "$BIN_DIR/link2stems.py"
+# Files from before the rename.
+if [ -f "$BIN_DIR/stemtools.timing.json" ] && [ ! -f "$BIN_DIR/link2stems.timing.json" ]; then
+  mv "$BIN_DIR/stemtools.timing.json" "$BIN_DIR/link2stems.timing.json"
+fi
+rm -f "$BIN_DIR/stemtools.py" "$BIN_DIR/stemtools.config.json" "$BIN_DIR/stemtools.setup-answers" "$BIN_DIR/stemtools.timing.json"
 printf 'SAVED_AUDIO=%q\nSAVED_VIDEO=%q\nSAVED_STEMS=%q\nSAVED_ENGINE=%q\nSAVED_OWN_UV=%q\n' \
-  "$AUDIO_DIR" "$VIDEO_DIR" "$STEMS_DIR" "$ENGINE_DIR" "$OWN_UV" > "$BIN_DIR/stemtools.setup-answers"
+  "$AUDIO_DIR" "$VIDEO_DIR" "$STEMS_DIR" "$ENGINE_DIR" "$OWN_UV" > "$BIN_DIR/link2stems.setup-answers"
 
 # Written with Python so that any character in a folder name is escaped correctly.
 AUDIO_DIR="$AUDIO_DIR" VIDEO_DIR="$VIDEO_DIR" STEMS_DIR="$STEMS_DIR" SRC_DIR="$SRC_DIR" \
-MODELS_DIR="$MODELS_DIR" DATA_DIR="$DATA_DIR" CONFIG="$BIN_DIR/stemtools.config.json" \
+MODELS_DIR="$MODELS_DIR" DATA_DIR="$DATA_DIR" CONFIG="$BIN_DIR/link2stems.config.json" \
 "$PYTHON" - <<'PY'
 import json, os
 config = {
@@ -267,12 +275,12 @@ with open(os.environ["CONFIG"], "w", encoding="utf-8") as f:
     json.dump(config, f, indent=2)
 PY
 
-write_command() {   # write_command <command name> <stemtools.py subcommand>
+write_command() {   # write_command <command name> <link2stems.py subcommand>
   local file="$BIN_DIR/$1"
   {
     printf '#!/bin/bash\n'
     printf 'export PATH=%q:"$PATH"\n' "$TOOLS_DIR"
-    printf 'exec %q %q %q "$@"\n' "$PYTHON" "$BIN_DIR/stemtools.py" "$2"
+    printf 'exec %q %q %q "$@"\n' "$PYTHON" "$BIN_DIR/link2stems.py" "$2"
   } > "$file"
   chmod +x "$file"
 }
@@ -281,15 +289,17 @@ write_command videodownload video
 write_command stemsplit     split
 write_command stemdownload  stemdownload
 
-# link2stems uninstall. It runs as one function, so it can delete its own file.
+# link2stems --help and link2stems uninstall. It runs as one function, so it can delete its own file.
 cat > "$BIN_DIR/link2stems" <<'UNINSTALL'
 #!/bin/bash
 main() {
-  if [ "${1:-}" != "uninstall" ]; then echo "To uninstall: link2stems uninstall"; exit 2; fi
   local bin; bin="$(cd "$(dirname -- "$0")" && pwd)" || exit 1
-  if [ ! -f "$bin/stemtools.setup-answers" ]; then echo "StemTools was not found in $bin."; exit 1; fi
-  # shellcheck disable=SC1091
-  . "$bin/stemtools.setup-answers"
+  if [ "${1:-}" != "uninstall" ]; then exec "$bin/stemsplit" --help; fi
+  local answers="$bin/link2stems.setup-answers"
+  [ -f "$answers" ] || answers="$bin/stemtools.setup-answers"
+  if [ ! -f "$answers" ]; then echo "link2stems was not found in $bin."; exit 1; fi
+  # shellcheck disable=SC1090
+  . "$answers"
   local engine="${SAVED_ENGINE:-}" keep=("${SAVED_AUDIO:-}" "${SAVED_VIDEO:-}" "${SAVED_STEMS:-}")
   case "$engine" in /*) ;; *) echo "The engine folder is not known, so nothing was removed."; exit 1 ;; esac
 
@@ -321,20 +331,21 @@ main() {
 
   [ "${#folders[@]}" -gt 0 ] && rm -rf -- "${folders[@]}"
   local name
-  for name in audiodownload videodownload stemsplit stemdownload link2stems stemtools.py \
-              stemtools.config.json stemtools.timing.json stemtools.setup-answers; do
+  for name in audiodownload videodownload stemsplit stemdownload link2stems link2stems.py \
+              link2stems.config.json link2stems.timing.json link2stems.setup-answers \
+              stemtools.py stemtools.config.json stemtools.timing.json stemtools.setup-answers; do
     rm -f -- "$bin/$name"
   done
 
   local zshrc="$HOME/.zshrc"
-  if [ -f "$zshrc" ] && grep -q '# >>> StemTools >>>' "$zshrc"; then
-    awk '/# >>> StemTools >>>/{skip=1} !skip{print} /# <<< StemTools <<</{skip=0}' "$zshrc" > "$zshrc.stemtools-tmp" \
-      && mv "$zshrc.stemtools-tmp" "$zshrc"
+  if [ -f "$zshrc" ] && grep -q -E '# >>> (link2stems|StemTools) >>>' "$zshrc"; then
+    awk '/# >>> (link2stems|StemTools) >>>/{skip=1} !skip{print} /# <<< (link2stems|StemTools) <<</{skip=0}' "$zshrc" > "$zshrc.link2stems-tmp" \
+      && mv "$zshrc.link2stems-tmp" "$zshrc"
   fi
 
   # rmdir only removes a folder that is empty.
   cd / || exit 1
-  for d in "$engine" "$bin" "${keep[@]}" "$HOME/StemTools"; do
+  for d in "$engine" "$bin" "${keep[@]}" "$HOME/link2stems" "$HOME/StemTools"; do
     [ -n "$d" ] && [ -d "$d" ] || continue
     rm -f -- "$d/.DS_Store"
     rmdir -- "$d" 2>/dev/null || true
@@ -350,17 +361,17 @@ say "  written to $BIN_DIR"
 # aliased with "noglob"; the block is replaced if the setup is run again.
 ZSHRC="$HOME/.zshrc"
 touch "$ZSHRC"
-if grep -q '# >>> StemTools >>>' "$ZSHRC"; then
-  awk '/# >>> StemTools >>>/{skip=1} !skip{print} /# <<< StemTools <<</{skip=0}' "$ZSHRC" > "$ZSHRC.stemtools-tmp"
-  mv "$ZSHRC.stemtools-tmp" "$ZSHRC"
+if grep -q -E '# >>> (link2stems|StemTools) >>>' "$ZSHRC"; then
+  awk '/# >>> (link2stems|StemTools) >>>/{skip=1} !skip{print} /# <<< (link2stems|StemTools) <<</{skip=0}' "$ZSHRC" > "$ZSHRC.link2stems-tmp"
+  mv "$ZSHRC.link2stems-tmp" "$ZSHRC"
 fi
 {
-  printf '%s\n' '# >>> StemTools >>>'
+  printf '%s\n' '# >>> link2stems >>>'
   printf 'export PATH=%q:"$PATH"\n' "$BIN_DIR"
   printf '%s\n' "alias audiodownload='noglob audiodownload'"
   printf '%s\n' "alias videodownload='noglob videodownload'"
   printf '%s\n' "alias stemdownload='noglob stemdownload'"
-  printf '%s\n' '# <<< StemTools <<<'
+  printf '%s\n' '# <<< link2stems <<<'
 } >> "$ZSHRC"
 say "  PATH and link aliases added to ~/.zshrc"
 
