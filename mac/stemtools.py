@@ -406,11 +406,16 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
             first = step(2, "Brass, Woodwinds", SECTION_MODEL, no_strings)
             found = [stem_file(first, stem) for stem in sections.values()]
             percussion = stem_file(first, "Percussion")
-            left = take_out(no_strings, found + [percussion], work / "left.wav")
+            # The harp comes out here too, so no later step takes its plucks for a guitar or a synth.
+            # It is saved with Unsorted Orchestra.
+            harp = stem_file(first, "Harp")
+            left = take_out(no_strings, found + [percussion, harp], work / "left.wav")
 
             # A second pass on what is left finds the sections the louder ones were hiding.
             second = step(3, "Hidden parts", SECTION_MODEL, left)
             more = [stem_file(second, stem) for stem in sections.values()]
+            more_harp = stem_file(second, "Harp")
+            harp = combine(harp, more_harp, work / "harp.wav")
             for name, one, two in zip(sections, found, more):
                 both = combine(one, two, work / f"{name}.wav")
                 if name == "Strings":
@@ -419,13 +424,13 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
             if orch_only:
                 # The model's kit and percussion outputs overlap, so the kit is only taken once the percussion is out.
                 kit = stem_file(second, "Drums")
-                rest = take_out(left, more + [kit], work / "no-sections.wav")
+                rest = take_out(left, more + [more_harp, kit], work / "no-sections.wav")
                 save(combine(percussion, kit, work / "drums.wav"), "Drums")
                 folder = step(4, "Rest of the orchestra", ORCHESTRA, rest)
-                save(join_sections(stem_file(folder, "Orchestra")), "Unsorted Orchestra")
+                save(combine(join_sections(stem_file(folder, "Orchestra")), harp, work / "unsorted.wav"), "Unsorted Orchestra")
                 save(stem_file(folder, "No Orchestra"), "Other")
             else:
-                chain_from = take_out(left, more, work / "no-sections.wav")
+                chain_from = take_out(left, more + [more_harp], work / "no-sections.wav")
                 first_step = 3
         if not orch_only:
             folder = step(1, "Drums, Bass, Vocals", FOUR_STEM, chain_from)
@@ -460,7 +465,7 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
                 save(synth, "Synth")
                 folder = step(7, "Orchestra", ORCHESTRA, no_synth)
             if orch_split:
-                save(join_sections(stem_file(folder, "Orchestra")), "Unsorted Orchestra")
+                save(combine(join_sections(stem_file(folder, "Orchestra")), harp, work / "unsorted.wav"), "Unsorted Orchestra")
             else:
                 save(stem_file(folder, "Orchestra"), "Orchestra")
             save(stem_file(folder, "No Orchestra"), "Other")

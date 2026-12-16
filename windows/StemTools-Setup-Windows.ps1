@@ -537,12 +537,18 @@ function Split-Song($file) {
             $d1 = Invoke-Step 2 'Brass, Woodwinds' $sectionModel $noStrings
             $found = @($sections.Values | ForEach-Object { (Get-StemFile $d1 $_).FullName })
             $percussion = Get-StemFile $d1 'Percussion'
+            # The harp comes out here too, so no later step takes its plucks for a guitar or a synth.
+            # It is saved with Unsorted Orchestra.
+            $harp = Get-StemFile $d1 'Harp'
             $left = Join-Path $work 'left.wav'
-            Remove-Stems $noStrings ($found + $percussion.FullName) $left
+            Remove-Stems $noStrings ($found + $percussion.FullName + $harp.FullName) $left
 
             # A second pass on what is left finds the sections the louder ones were hiding.
             $d2 = Invoke-Step 3 'Hidden parts' $sectionModel $left
             $more = @($sections.Values | ForEach-Object { (Get-StemFile $d2 $_).FullName })
+            $moreHarp = Get-StemFile $d2 'Harp'
+            $harp = Merge-Audio $harp.FullName $moreHarp.FullName $false (Join-Path $work 'harp.wav')
+            $more += $moreHarp.FullName
             $i = 0
             foreach ($name in $sections.Keys) {
                 $sum = Merge-Audio $found[$i] $more[$i] $false (Join-Path $work "$name.wav")
@@ -557,7 +563,7 @@ function Split-Song($file) {
                 Remove-Stems $left ($more + $kit.FullName) $rest
                 Save-Stem (Merge-Audio $percussion.FullName $kit.FullName $false (Join-Path $work 'drums.wav')) 'Drums'
                 $d = Invoke-Step 4 'Rest of the orchestra' $models.Orchestra $rest
-                Save-Stem (Get-Item -LiteralPath (Join-Sections (Get-StemFile $d 'Orchestra').FullName)) 'Unsorted Orchestra'
+                Save-Stem (Merge-Audio (Join-Sections (Get-StemFile $d 'Orchestra').FullName) $harp.FullName $false (Join-Path $work 'unsorted.wav')) 'Unsorted Orchestra'
                 Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
             }
             else {
@@ -601,7 +607,7 @@ function Split-Song($file) {
                 Save-Stem $synth 'Synth'
                 $d = Invoke-Step 7 'Orchestra' $models.Orchestra $noSynth.FullName
             }
-            if ($orchSplit) { Save-Stem (Get-Item -LiteralPath (Join-Sections (Get-StemFile $d 'Orchestra').FullName)) 'Unsorted Orchestra' }
+            if ($orchSplit) { Save-Stem (Merge-Audio (Join-Sections (Get-StemFile $d 'Orchestra').FullName) $harp.FullName $false (Join-Path $work 'unsorted.wav')) 'Unsorted Orchestra' }
             else { Save-Stem (Get-StemFile $d 'Orchestra') 'Orchestra' }
             Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
         }
