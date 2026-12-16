@@ -238,6 +238,11 @@ $models = @{
 
 function Stop-WithError([string]$msg) { Write-Host $msg -ForegroundColor Red; exit 1 }
 
+if ($Command -ne 'link2stems') {
+    $unknown = @($Rest | Where-Object { $_ -like '--*' })
+    if ($unknown.Count -gt 0) { Stop-WithError "The tag `"$($unknown[0])`" doesn't exist." }
+}
+
 # What the setup and these commands installed themselves, as opposed to what was already on the PC.
 $installedFile = Join-Path $PSScriptRoot 'stemtools.installed.json'
 function Get-Installed {

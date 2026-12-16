@@ -570,6 +570,9 @@ def main():
     orch_only = "--orchonly" in words
     orch_split = orch_only or synth_first or "--orch" in words
     switches = ("--orchsynth", "--skipempty", "--novocal", "--orch", "--orchonly")
+    unknown = [word for word in words if word.startswith("--") and word not in switches]
+    if unknown:
+        fail(f'The tag "{unknown[0]}" doesn\'t exist.')
     arg = " ".join(word for word in words if word not in switches).strip().strip('"')
     cfg = load_config()
 
