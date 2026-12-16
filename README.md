@@ -61,20 +61,20 @@ Orchestral sound that belongs to no single section is saved as Unsorted Orchestr
 
 The first time you use it, two more models are downloaded (1.7 GB together). A split takes two to three times as long as a non-orchestral one.
 
+### Orchestra with notable synths: `--orchsynth`
+
+This usually fixes the problem of synths falling into orchestra tracks instead. Use `--orchsynth` when the song has a lot of synths alongside orchestra, so the synths are found first. Everything else is the same as `--orch`:
+
+```
+stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orchsynth
+```
+
 ### Only the orchestra: `--orchonly`
 
 Add `--orchonly` for music that is all orchestra. It separates the orchestra and the drums, and nothing else: you get Strings, Brass, Woodwinds, Drums and Unsorted Orchestra. Everything that is not orchestra or drums (vocals, bass, keys, guitar, synths) stays together in Other. Use `--orch` if you want those stems split too.
 
 ```
 stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orchonly
-```
-
-### Orchestra with a lot of synths: `--orchsynth`
-
-`--orch` finds the orchestra before the synths. Use `--orchsynth` instead when the song is mostly synths with some orchestra, so the synths are found first. Everything else is the same as `--orch`:
-
-```
-stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orchsynth
 ```
 
 ### Instrumental songs: `--novocal`
