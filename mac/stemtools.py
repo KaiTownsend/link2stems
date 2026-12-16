@@ -132,9 +132,8 @@ SECTION_SOURCE = "https://github.com/ZFTurbo/Music-Source-Separation-Training/re
 def get_section_model(cfg):
     """--orchsplit: for music with an orchestra. One large model first takes
     Strings, Brass, Woodwinds and the percussion; the usual chain then runs on
-    what is left. Orchestral sound that is still left at the end goes back to
-    the sections, and what none of them claims is saved as Unsorted Orchestra
-    (as Synth with --synth). --orchsplitonly stops after the orchestra. The
+    what is left. Orchestral sound that is still left at the end is saved as
+    Unsorted Orchestra. --orchsplitonly stops after the orchestra. The
     model is downloaded the first time it is asked for."""
     folder = Path(cfg["modelsDir"]) / "MDX_Net_Models"
     data = folder / "model_data"
@@ -275,7 +274,7 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
                 print(flush=True)
             return folder
 
-        step_count = 6 if synth_first and not orch_split else 7
+        step_count = 6 if synth_first else 7
         if orch_split:
             step_count = 3 if orch_only else step_count + 2
             get_section_model(cfg)
@@ -316,11 +315,9 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
                 fail("ffmpeg could not take the stems out of the song.")
             return out_path
 
-        def join_sections(leftover):
-            """With the sections out, the orchestra model still finds sound, mostly the sections' own
-            distant or bright part. Each moment of it goes to the sections playing at that moment,
-            by how loud each one is. A section heard for under 3% of the song is taken for stray
-            sound and shared out too. Returns the file with what no section claimed."""
+        def add_stray_sections(unsorted):
+            """A section heard for under 3% of the song is taken for stray sound and goes in with
+            the orchestral sound no section claimed. Returns the file with both."""
             level = -20.0
             text = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(mix), "-af", "volumedetect",
                                    "-f", "null", "-"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT
@@ -328,44 +325,16 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
             found_level = re.search(r"mean_volume: (-?[\d.]+) dB", text)
             if found_level:
                 level = float(found_level.group(1))
-            playing, stray = [], []
+            stray = []
             for name in sections:
                 path = out / f"{base} ({name}).wav"
                 if loud(path, level - 15)[1] < 0.03:
-                    leftover = combine(leftover, path, work / f"with-{name}.wav")
+                    unsorted = combine(unsorted, path, work / f"with-{name}.wav")
                     path.unlink()
                     stray.append(name)
-                else:
-                    playing.append(path)
             if stray:
-                print(f"  Hardly any: {', '.join(stray)} (shared between the other sections)")
-            if not playing:
-                return leftover
-
-            # The leftover is held back 50 ms so each loudness curve is read slightly ahead of it.
-            floor = f"{10 ** ((level - 25) / 20):.6f}"
-            command = ["ffmpeg", "-v", "error", "-y", "-i", str(leftover)]
-            graph, labels, total = "[0:a]adelay=2205S:all=1[r];", "[r]", floor
-            for i, path in enumerate(playing, 1):
-                command += ["-i", str(path)]
-                graph += (f"[{i}:a]aeval='(val(0)*val(0)+val(1)*val(1))/2':c=mono,"
-                          f"aformat=sample_fmts=dbl,lowpass=f=3:p=1[e{i}];")
-                labels += f"[e{i}]"
-                total += f"+sqrt(max(val({i + 1}),0))"
-            shares, exprs, maps, split = [], [], [], []
-            for i in range(1, len(playing) + 1):
-                exprs += [f"val({ch})*sqrt(max(val({i + 1}),0))/({total})" for ch in (0, 1)]
-                shares.append(work / f"share{i}.wav")
-                split.append(f"[all{i}]pan=stereo|c0=c{2 * i - 2}|c1=c{2 * i - 1}[s{i}]")
-                maps += ["-map", f"[s{i}]", "-c:a", "pcm_f32le", str(shares[-1])]
-            graph += (f"{labels}amerge=inputs={len(playing) + 1},aeval='{'|'.join(exprs)}',"
-                      f"atrim=start_sample=2205,asetpts=N/SR/TB,asplit={len(playing)}"
-                      + "".join(f"[all{i}]" for i in range(1, len(playing) + 1)) + ";" + ";".join(split))
-            if subprocess.run(command + ["-filter_complex", graph] + maps).returncode != 0:
-                fail("ffmpeg could not share the leftover orchestra between the sections.")
-            for i, path in enumerate(playing, 1):
-                os.replace(combine(path, shares[i - 1], work / f"joined{i}.wav"), path)
-            return take_out(leftover, shares, work / "unclaimed.wav")
+                print(f"  Hardly any: {', '.join(stray)} (moved to Unsorted Orchestra)")
+            return unsorted
 
         chain_from, first_step, percussion = source, 0, None
         if orch_split:
@@ -391,7 +360,7 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
                 rest = take_out(left, more + [kit], work / "no-sections.wav")
                 save(combine(percussion, kit, work / "drums.wav"), "Drums")
                 folder = step(3, "Rest of the orchestra", ORCHESTRA, rest)
-                save(join_sections(stem_file(folder, "Orchestra")), "Unsorted Orchestra")
+                save(add_stray_sections(stem_file(folder, "Orchestra")), "Unsorted Orchestra")
                 save(stem_file(folder, "No Orchestra"), "Other")
             else:
                 chain_from = take_out(left, more, work / "no-sections.wav")
@@ -417,8 +386,7 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
             save(stem_file(folder, "Guitar"), "Guitar")
             rest = stem_file(folder, "No Guitar")
 
-            # With --orchsplit, a synth model going first would also take the sections' leftover sound.
-            if synth_first and not orch_split:
+            if synth_first:
                 folder = step(5, "Synth", SYNTH_FIND, rest)
                 save(stem_file(folder, "Synthesizer"), "Synth")
                 folder = step(6, "Orchestra", ORCHESTRA, stem_file(folder, "No Synthesizer"))
@@ -430,12 +398,7 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
                 save(synth, "Synth")
                 folder = step(7, "Orchestra", ORCHESTRA, no_synth)
             if orch_split:
-                unclaimed = join_sections(stem_file(folder, "Orchestra"))
-                if synth_first:
-                    synth_path = out / f"{base} (Synth).wav"
-                    os.replace(combine(synth_path, unclaimed, work / "synth.wav"), synth_path)
-                else:
-                    save(unclaimed, "Unsorted Orchestra")
+                save(add_stray_sections(stem_file(folder, "Orchestra")), "Unsorted Orchestra")
             else:
                 save(stem_file(folder, "Orchestra"), "Orchestra")
             save(stem_file(folder, "No Orchestra"), "Other")

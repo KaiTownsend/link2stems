@@ -356,12 +356,11 @@ function Split-Song($file) {
     }
 
     $stepCount = 7
-    if ($synthFirst -and -not $orchSplit) { $stepCount = 6 }
+    if ($synthFirst) { $stepCount = 6 }
 
     # --orchsplit: for music with an orchestra. One large model first takes Strings,
     # Brass, Woodwinds and the percussion; the usual chain then runs on what is left.
-    # Orchestral sound that is still left at the end goes back to the sections, and
-    # what none of them claims is saved as Unsorted Orchestra (as Synth with --synth).
+    # Orchestral sound that is still left at the end is saved as Unsorted Orchestra.
     # --orchsplitonly stops after the orchestra. The model is downloaded the first
     # time it is asked for.
     $sectionModel = 'mvsep_mega_model_bs_roformer_53_stems_v1.ckpt'
@@ -455,53 +454,23 @@ function Split-Song($file) {
                 if ($LASTEXITCODE -ne 0) { Stop-WithError 'ffmpeg could not take the stems out of the song.' }
             }
 
-            # With the sections out, the orchestra model still finds sound, mostly the sections' own
-            # distant or bright part. Each moment of it goes to the sections playing at that moment,
-            # by how loud each one is. A section heard for under 3% of the song is taken for stray
-            # sound and shared out too. Returns the file with what no section claimed.
-            function Join-Sections($leftover) {
+            # A section heard for under 3% of the song is taken for stray sound and goes in with
+            # the orchestral sound no section claimed. Returns the file with both.
+            function Add-StraySections($unsorted) {
                 $level = -20.0
                 $m = [regex]::Match((& ffmpeg -hide_banner -nostats -i $mix -af volumedetect -f null - 2>&1 | Out-String), 'mean_volume: (-?[\d.]+) dB')
                 if ($m.Success) { $level = [double]$m.Groups[1].Value }
-                $playing = @(); $stray = @()
+                $stray = @()
                 foreach ($name in $sections.Keys) {
                     $path = Join-Path $out "$base ($name).wav"
                     if ((Get-Loud $path ($level - 15)).Share -lt 0.03) {
-                        $leftover = (Merge-Audio $leftover $path $false (Join-Path $work "with-$name.wav")).FullName
+                        $unsorted = (Merge-Audio $unsorted $path $false (Join-Path $work "with-$name.wav")).FullName
                         Remove-Item -LiteralPath $path -Force
                         $stray += $name
                     }
-                    else { $playing += $name }
                 }
-                if ($stray.Count -gt 0) { Write-Host "  Hardly any: $($stray -join ', ') (shared between the other sections)" }
-                if ($playing.Count -eq 0) { return $leftover }
-
-                # The leftover is held back 50 ms so each loudness curve is read slightly ahead of it.
-                $floor = [Math]::Pow(10, ($level - 25) / 20).ToString('0.######', [Globalization.CultureInfo]::InvariantCulture)
-                $inputs = @('-i', $leftover); $graph = '[0:a]adelay=2205S:all=1[r];'; $labels = '[r]'; $total = $floor
-                for ($i = 1; $i -le $playing.Count; $i++) {
-                    $inputs += '-i'; $inputs += (Join-Path $out "$base ($($playing[$i - 1])).wav")
-                    $graph += "[$($i):a]aeval='(val(0)*val(0)+val(1)*val(1))/2':c=mono,aformat=sample_fmts=dbl,lowpass=f=3:p=1[e$i];"
-                    $labels += "[e$i]"; $total += "+sqrt(max(val($($i + 1)),0))"
-                }
-                $shares = @(); $exprs = @(); $maps = @(); $split = ''
-                for ($i = 1; $i -le $playing.Count; $i++) {
-                    foreach ($ch in 0, 1) { $exprs += "val($ch)*sqrt(max(val($($i + 1)),0))/($total)" }
-                    $shares += (Join-Path $work "share$i.wav")
-                    $split += "[all$i]pan=stereo|c0=c$(2 * $i - 2)|c1=c$(2 * $i - 1)[s$i];"
-                    $maps += '-map', "[s$i]", '-c:a', 'pcm_f32le', $shares[-1]
-                }
-                $graph += "$($labels)amerge=inputs=$($playing.Count + 1),aeval='$($exprs -join '|')',atrim=start_sample=2205,asetpts=N/SR/TB,"
-                $graph += "asplit=$($playing.Count)$((1..$playing.Count | ForEach-Object { "[all$_]" }) -join '');$($split.TrimEnd(';'))"
-                & ffmpeg -v error -y @inputs -filter_complex $graph @maps | Out-Null
-                if ($LASTEXITCODE -ne 0) { Stop-WithError 'ffmpeg could not share the leftover orchestra between the sections.' }
-                for ($i = 1; $i -le $playing.Count; $i++) {
-                    $path = Join-Path $out "$base ($($playing[$i - 1])).wav"
-                    Move-Item -LiteralPath (Merge-Audio $path $shares[$i - 1] $false (Join-Path $work "joined$i.wav")).FullName -Destination $path -Force
-                }
-                $unclaimed = Join-Path $work 'unclaimed.wav'
-                Remove-Stems $leftover $shares $unclaimed | Out-Null
-                $unclaimed
+                if ($stray.Count -gt 0) { Write-Host "  Hardly any: $($stray -join ', ') (moved to Unsorted Orchestra)" }
+                $unsorted
             }
 
             $sections = [ordered]@{ 'Strings' = 'Bowed Strings'; 'Brass' = 'Brass'; 'Woodwinds' = 'Woodwind' }
@@ -526,7 +495,7 @@ function Split-Song($file) {
                 Remove-Stems $left ($more + $kit.FullName) $rest
                 Save-Stem (Merge-Audio $percussion.FullName $kit.FullName $false (Join-Path $work 'drums.wav')) 'Drums'
                 $d = Invoke-Step 3 'Rest of the orchestra' $models.Orchestra $rest
-                Save-Stem (Get-Item -LiteralPath (Join-Sections (Get-StemFile $d 'Orchestra').FullName)) 'Unsorted Orchestra'
+                Save-Stem (Get-Item -LiteralPath (Add-StraySections (Get-StemFile $d 'Orchestra').FullName)) 'Unsorted Orchestra'
                 Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
             }
             else {
@@ -557,8 +526,7 @@ function Split-Song($file) {
             Save-Stem (Get-StemFile $d 'Guitar') 'Guitar'
             $rest = Get-StemFile $d 'No Guitar'
 
-            # With --orchsplit, a synth model going first would also take the sections' leftover sound.
-            if ($synthFirst -and -not $orchSplit) {
+            if ($synthFirst) {
                 $d = Invoke-Step 5 'Synth' $models.SynthFind $rest.FullName
                 Save-Stem (Get-StemFile $d 'Synthesizer') 'Synth'
                 $d = Invoke-Step 6 'Orchestra' $models.Orchestra (Get-StemFile $d 'No Synthesizer').FullName
@@ -571,14 +539,7 @@ function Split-Song($file) {
                 Save-Stem $synth 'Synth'
                 $d = Invoke-Step 7 'Orchestra' $models.Orchestra $noSynth.FullName
             }
-            if ($orchSplit) {
-                $unclaimed = Get-Item -LiteralPath (Join-Sections (Get-StemFile $d 'Orchestra').FullName)
-                if ($synthFirst) {
-                    $synthPath = Join-Path $out "$base (Synth).wav"
-                    Move-Item -LiteralPath (Merge-Audio $synthPath $unclaimed.FullName $false (Join-Path $work 'synth.wav')).FullName -Destination $synthPath -Force
-                }
-                else { Save-Stem $unclaimed 'Unsorted Orchestra' }
-            }
+            if ($orchSplit) { Save-Stem (Get-Item -LiteralPath (Add-StraySections (Get-StemFile $d 'Orchestra').FullName)) 'Unsorted Orchestra' }
             else { Save-Stem (Get-StemFile $d 'Orchestra') 'Orchestra' }
             Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
         }
