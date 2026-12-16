@@ -129,9 +129,10 @@ SECTION_SOURCE = "https://github.com/ZFTurbo/Music-Source-Separation-Training/re
 
 
 def get_section_model(cfg):
-    """--orchsplit: for orchestral music. One large model replaces the usual chain
-    and gives Strings, Brass, Woodwinds, Drums and Other. It is downloaded the
-    first time it is asked for."""
+    """--orchsplit: for music with an orchestra. One large model first takes
+    Strings, Brass, Woodwinds and the percussion; the usual chain then runs on
+    what is left. --orchsplitonly stops after the orchestra. The model is
+    downloaded the first time it is asked for."""
     folder = Path(cfg["modelsDir"]) / "MDX_Net_Models"
     data = folder / "model_data"
     (data / "mdx_c_configs").mkdir(parents=True, exist_ok=True)
@@ -215,7 +216,7 @@ def skip_silence(song, folder):
     return trimmed
 
 
-def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, orch_split=False):
+def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, orch_split=False, orch_only=False):
     if not Path(cfg["engineDir"], "uvr6").is_dir():
         fail(f"The separation engine was not found in {cfg['engineDir']}. Run the StemTools setup again.")
     base = song.stem
@@ -230,6 +231,7 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
         work = Path(work)
 
         def step(number, label, model, input_path):
+            number += first_step
             print(f"  {number}/{step_count}  {label}", flush=True)
             folder = work / f"step{number}"
             run_model(cfg, model, input_path, folder)
@@ -237,7 +239,7 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
 
         step_count = 6 if synth_first else 7
         if orch_split:
-            step_count = 2
+            step_count = 3 if orch_only else step_count + 2
             get_section_model(cfg)
         print(f"Splitting (synth first): {song.name}" if synth_first else f"Splitting: {song.name}")
         # --skipempty: silence at the start is cut from the song before it is split,
@@ -266,8 +268,8 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
                 fail("ffmpeg could not take the stems out of the song.")
             return out_path
 
+        chain_from, first_step, percussion = source, 0, None
         if orch_split:
-            clear(("Bass", "Vocals", "Keys", "Guitar", "Synth", "Orchestra"))
             # The model works at 44.1 kHz; the song is brought to that first so its stems can be taken away from it.
             mix = work / "mix.wav"
             if subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(source), "-ar", "44100", "-ac", "2",
@@ -279,20 +281,28 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
             percussion = stem_file(first, "Percussion")
             left = take_out(mix, found + [percussion], work / "left.wav")
 
-            # A second pass on what is left finds the sections the louder ones were
-            # hiding. It also gives the drum kit: the model's kit and percussion
-            # outputs overlap, so the kit is only taken once the percussion is out.
-            second = step(2, "Hidden parts, Drums", SECTION_MODEL, left)
+            # A second pass on what is left finds the sections the louder ones were hiding.
+            second = step(2, "Hidden parts", SECTION_MODEL, left)
             more = [stem_file(second, stem) for stem in sections.values()]
-            kit = stem_file(second, "Drums")
-            other = take_out(left, more + [kit], work / "other.wav")
             for name, one, two in zip(sections, found, more):
                 save(combine(one, two, work / f"{name}.wav"), name)
-            save(combine(percussion, kit, work / "drums.wav"), "Drums")
-            save(other, "Other")
+            if orch_only:
+                clear(("Bass", "Vocals", "Keys", "Guitar", "Synth"))
+                # The model's kit and percussion outputs overlap, so the kit is only taken once the percussion is out.
+                kit = stem_file(second, "Drums")
+                rest = take_out(left, more + [kit], work / "no-sections.wav")
+                save(combine(percussion, kit, work / "drums.wav"), "Drums")
+                # Orchestra is the orchestral sound no section claimed, which keeps it out of Other.
+                folder = step(3, "Rest of the orchestra", ORCHESTRA, rest)
+                save(stem_file(folder, "Orchestra"), "Orchestra")
+                save(stem_file(folder, "No Orchestra"), "Other")
+            else:
+                chain_from = take_out(left, more, work / "no-sections.wav")
+                first_step = 2
         else:
             clear(("Strings", "Brass", "Woodwinds"))
-            folder = step(1, "Drums, Bass, Vocals", FOUR_STEM, source)
+        if not orch_only:
+            folder = step(1, "Drums, Bass, Vocals", FOUR_STEM, chain_from)
             save(stem_file(folder, "Bass"), "Bass")
             drums, rest = stem_file(folder, "Drums"), stem_file(folder, "Other")
             # --novocal: what the model took for a voice goes back in with the instruments.
@@ -305,7 +315,8 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
                 save(stem_file(folder, "Vocals"), "Vocals")
 
             folder = step(2, "Drums clean-up", ORCHESTRA, drums)
-            save(stem_file(folder, "No Orchestra"), "Drums")
+            kit = stem_file(folder, "No Orchestra")
+            save(combine(kit, percussion, work / "drums.wav") if percussion else kit, "Drums")
             rest = combine(rest, stem_file(folder, "Orchestra"), work / "rest.wav")
 
             folder = step(3, "Keys", KEYS, rest)
@@ -360,8 +371,10 @@ def main():
     synth_first = "--synth" in words
     skip_empty = "--skipempty" in words
     no_vocal = "--novocal" in words
-    orch_split = "--orchsplit" in words
-    arg = " ".join(word for word in words if word not in ("--synth", "--skipempty", "--novocal", "--orchsplit")).strip().strip('"')
+    orch_only = "--orchsplitonly" in words
+    orch_split = orch_only or "--orchsplit" in words
+    switches = ("--synth", "--skipempty", "--novocal", "--orchsplit", "--orchsplitonly")
+    arg = " ".join(word for word in words if word not in switches).strip().strip('"')
     cfg = load_config()
 
     if command == "audio":
@@ -369,12 +382,12 @@ def main():
     elif command == "video":
         get_video(cfg, arg or ask_link())
     elif command == "split":
-        split_song(cfg, resolve_song(cfg, arg), synth_first, skip_empty, no_vocal, orch_split)
+        split_song(cfg, resolve_song(cfg, arg), synth_first, skip_empty, no_vocal, orch_split, orch_only)
     elif command == "stemdownload":
         song = get_audio(cfg, arg or ask_link())
         if song is None or not song.is_file():
             fail("The download finished but its file could not be found, so nothing was split.")
-        split_song(cfg, song, synth_first, skip_empty, no_vocal, orch_split)
+        split_song(cfg, song, synth_first, skip_empty, no_vocal, orch_split, orch_only)
     else:
         fail("Commands: audiodownload, videodownload, stemsplit, stemdownload")
 
