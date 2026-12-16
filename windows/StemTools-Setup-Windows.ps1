@@ -341,6 +341,13 @@ function Split-Song($file) {
         foreach ($x in [regex]::Matches($text, 'silence_duration: ([\d.]+)')) { $quiet += [double]$x.Groups[1].Value }
         @{ Seconds = $total - $quiet; Share = ($total - $quiet) / [Math]::Max($total, 0.001) }
     }
+    # The level of a file's loudest 5 seconds, in dB.
+    function Get-TopLevel($path) {
+        $text = & ffmpeg -hide_banner -nostats -i $path -af 'asetnsamples=4410,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-' -f null - 2>$null
+        $levels = @(foreach ($line in $text) { if ("$line" -match 'RMS_level=(-?[\d.]+)') { [double]$Matches[1] } }) | Sort-Object -Descending | Select-Object -First 50
+        if (-not $levels) { return 0.0 }   # could not measure: keep the stem
+        ($levels | Measure-Object -Average).Average
+    }
     function Invoke-Step($number, $label, $model, $inputPath) {
         $number += $firstStep
         $line = "  $number/$stepCount  $label"
@@ -618,22 +625,30 @@ function Split-Song($file) {
         try { $pace | ConvertTo-Json | Set-Content -LiteralPath $timingFile -Encoding UTF8 } catch {}
     }
 
-    # A stem above -30 dB for less than a second in total is folded into Other.
-    $empty = @()
+    # A stem above -30 dB for less than a second in total is folded into Other. So is one that
+    # never gets going: even its loudest 5 seconds are more than 18 dB quieter than the song.
+    $songLevel = -20.0
+    $m = [regex]::Match((& ffmpeg -hide_banner -nostats -i (Get-ChildItem -LiteralPath $out -Filter '# Full Song - *' | Select-Object -First 1).FullName -af volumedetect -f null - 2>&1 | Out-String), 'mean_volume: (-?[\d.]+) dB')
+    if ($m.Success) { $songLevel = [double]$m.Groups[1].Value }
+    $empty = @(); $faint = @()
     foreach ($stem in $stemNames) {
-        if ($stem -eq 'Other' -or -not (Test-Path -LiteralPath (Join-Path $out "$base ($stem).wav"))) { continue }
-        if ((Get-Loud (Join-Path $out "$base ($stem).wav") -30).Seconds -lt 1.0) { $empty += $stem }
+        $path = Join-Path $out "$base ($stem).wav"
+        if ($stem -eq 'Other' -or -not (Test-Path -LiteralPath $path)) { continue }
+        if ((Get-Loud $path -30).Seconds -lt 1.0) { $empty += $stem }
+        elseif ((Get-TopLevel $path) -lt $songLevel - 18) { $faint += $stem }
     }
-    if ($empty.Count -gt 0) {
+    $fold = $empty + $faint
+    if ($fold.Count -gt 0) {
         $other  = Join-Path $out "$base (Other).wav"
         $merged = Join-Path $out "$base (Other).merging.wav"
         $inputs = @('-i', $other)
-        foreach ($stem in $empty) { $inputs += '-i'; $inputs += (Join-Path $out "$base ($stem).wav") }
-        & ffmpeg -v error -y @inputs -filter_complex "amix=inputs=$($empty.Count + 1):normalize=0" -c:a pcm_f32le $merged
+        foreach ($stem in $fold) { $inputs += '-i'; $inputs += (Join-Path $out "$base ($stem).wav") }
+        & ffmpeg -v error -y @inputs -filter_complex "amix=inputs=$($fold.Count + 1):normalize=0" -c:a pcm_f32le $merged
         if ($LASTEXITCODE -ne 0) { Stop-WithError 'ffmpeg could not fold the empty stems into Other.' }
         Move-Item -LiteralPath $merged -Destination $other -Force
-        foreach ($stem in $empty) { Remove-Item -LiteralPath (Join-Path $out "$base ($stem).wav") -Force }
-        Write-Host "  Nothing in: $($empty -join ', ') (folded into Other)"
+        foreach ($stem in $fold) { Remove-Item -LiteralPath (Join-Path $out "$base ($stem).wav") -Force }
+        if ($empty.Count -gt 0) { Write-Host "  Nothing in: $($empty -join ', ') (folded into Other)" }
+        if ($faint.Count -gt 0) { Write-Host "  Hardly any: $($faint -join ', ') (folded into Other)" }
     }
 
     # Numbered so the folder sorts in a set order, with Other last.

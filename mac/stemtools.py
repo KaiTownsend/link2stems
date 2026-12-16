@@ -221,6 +221,17 @@ def loud(path, level=-30):
     return seconds, seconds / max(total, 0.001)
 
 
+def top_level(path):
+    """The level of a file's loudest 5 seconds, in dB."""
+    result = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-af",
+                             "asetnsamples=4410,astats=metadata=1:reset=1,"
+                             "ametadata=print:key=lavfi.astats.Overall.RMS_level:file=-", "-f", "null", "-"],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    levels = sorted((float(x) for x in re.findall(r"RMS_level=(-?[\d.]+)", result.stdout.decode("utf-8", "replace"))),
+                    reverse=True)[:50]
+    return sum(levels) / len(levels) if levels else 0.0   # could not measure: keep the stem
+
+
 def skip_silence(song, folder):
     """Returns a copy of the song without the silence at its start, or the song
     itself when it has none."""
@@ -477,22 +488,42 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
         except OSError:
             pass
 
-    # A stem above -30 dB for less than a second in total is folded into Other.
-    empty = [stem for stem in STEM_ORDER if stem != "Other"
-             and (out / f"{base} ({stem}).wav").exists() and loud(out / f"{base} ({stem}).wav")[0] < 1.0]
-    if empty:
+    # A stem above -30 dB for less than a second in total is folded into Other. So is one that
+    # never gets going: even its loudest 5 seconds are more than 18 dB quieter than the song.
+    full_song = next(p for p in out.iterdir() if p.name.startswith("# Full Song - "))
+    song_level = -20.0
+    text = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(full_song), "-af", "volumedetect",
+                           "-f", "null", "-"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+                          ).stdout.decode("utf-8", "replace")
+    found_level = re.search(r"mean_volume: (-?[\d.]+) dB", text)
+    if found_level:
+        song_level = float(found_level.group(1))
+    empty, faint = [], []
+    for stem in STEM_ORDER:
+        path = out / f"{base} ({stem}).wav"
+        if stem == "Other" or not path.exists():
+            continue
+        if loud(path)[0] < 1.0:
+            empty.append(stem)
+        elif top_level(path) < song_level - 18:
+            faint.append(stem)
+    fold = empty + faint
+    if fold:
         other = out / f"{base} (Other).wav"
         merged = out / f"{base} (Other).merging.wav"
         command = ["ffmpeg", "-v", "error", "-y", "-i", str(other)]
-        for stem in empty:
+        for stem in fold:
             command += ["-i", str(out / f"{base} ({stem}).wav")]
-        command += ["-filter_complex", f"amix=inputs={len(empty) + 1}:normalize=0", "-c:a", "pcm_f32le", str(merged)]
+        command += ["-filter_complex", f"amix=inputs={len(fold) + 1}:normalize=0", "-c:a", "pcm_f32le", str(merged)]
         if subprocess.run(command).returncode != 0:
             fail("ffmpeg could not fold the empty stems into Other.")
         os.replace(merged, other)
-        for stem in empty:
+        for stem in fold:
             (out / f"{base} ({stem}).wav").unlink()
-        print(f"  Nothing in: {', '.join(empty)} (folded into Other)")
+        if empty:
+            print(f"  Nothing in: {', '.join(empty)} (folded into Other)")
+        if faint:
+            print(f"  Hardly any: {', '.join(faint)} (folded into Other)")
 
     # Numbered so the folder sorts in a set order, with the orchestra last.
     present = [stem for stem in STEM_ORDER if (out / f"{base} ({stem}).wav").exists()]
