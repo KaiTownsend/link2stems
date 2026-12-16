@@ -175,8 +175,8 @@ def get_orchestra_models(cfg):
 
 
 # The order the stems are numbered in.
-STEM_ORDER = ("Keys", "Vocals", "Synth", "Guitar", "Drums", "Bass", "Other",
-              "Strings", "Brass", "Woodwinds", "Orchestra", "Unsorted Orchestra")
+STEM_ORDER = ("Keys", "Vocals", "Synth", "Guitar", "Drums", "Bass",
+              "Strings", "Brass", "Woodwinds", "Orchestra", "Unsorted Orchestra", "Other")
 
 
 def stem_file(folder, stem):

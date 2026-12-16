@@ -297,7 +297,7 @@ function Split-Song($file) {
 
     # The order the stems are numbered in. Stems from an earlier split are cleared first,
     # so splitting again with other switches leaves nothing stale behind.
-    $stemNames = 'Keys', 'Vocals', 'Synth', 'Guitar', 'Drums', 'Bass', 'Other', 'Strings', 'Brass', 'Woodwinds', 'Orchestra', 'Unsorted Orchestra'
+    $stemNames = 'Keys', 'Vocals', 'Synth', 'Guitar', 'Drums', 'Bass', 'Strings', 'Brass', 'Woodwinds', 'Orchestra', 'Unsorted Orchestra', 'Other'
     $anyStem = ($stemNames -join '|')
     $oldStem = '^(\d+ (' + $anyStem + ') - ' + [regex]::Escape($base) + '|' + [regex]::Escape($base) + ' \((' + $anyStem + ')\))\.wav(\.asd)?$'
     Get-ChildItem -LiteralPath $out -File | Where-Object { $_.Name -match $oldStem } | Remove-Item -Force
@@ -623,7 +623,7 @@ function Split-Song($file) {
         Write-Host "  Nothing in: $($empty -join ', ') (folded into Other)"
     }
 
-    # Numbered so the folder sorts in a set order, with the orchestra last.
+    # Numbered so the folder sorts in a set order, with Other last.
     $present = @($stemNames | Where-Object { Test-Path -LiteralPath (Join-Path $out "$base ($_).wav") })
     $number = 0
     foreach ($stem in $present) {
