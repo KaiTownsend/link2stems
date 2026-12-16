@@ -22,7 +22,7 @@ Press Return to accept each suggested folder, or type your own.
 
 On both, wait for "All done", then open a new terminal window. The setup downloads everything it needs (several GB).
 
-Splitting speed is faster on better computers. On other computers it still works, but is much slower. The ETA wait time is usually an overestimate of the time it'll take to split your stems.
+Splitting speed is faster on better GPUs. Without one it still works, but is much slower. The ETA wait time is usually an overestimate of the time it'll take to split your stems.
 
 To update or change the folders, run the same line again. It starts from your current folders and only downloads what is new.
 
@@ -34,7 +34,7 @@ Four commands for your terminal, on Windows and Mac:
 |---|---|
 | `audiodownload <link>` | Saves a YouTube link's audio as WAV |
 | `videodownload <link>` | Saves a YouTube link as MP4 (up to 1080p) |
-| `stemsplit <link>` | Splits a song into 7 stems: Drums, Bass, Vocals, Keys, Guitar, Synth, Other |
+| `stemsplit [song name]` | Splits a song into 7 stems: Drums, Bass, Vocals, Keys, Guitar, Synth, Other |
 | `stemdownload <link>` | Downloads a song and splits it in one go |
 
 ## Use
@@ -42,6 +42,8 @@ Four commands for your terminal, on Windows and Mac:
 ```
 stemdownload https://www.youtube.com/watch?v=VIDEO_ID
 ```
+
+`stemsplit` works on songs you have already downloaded with `audiodownload` or `stemdownload`. On its own it splits the newest one. Add part of a song's name to pick another from your downloaded audio folder.
 
 Each song gets its own folder holding the stems and a copy of the full song. A stem with nothing, or very little, in it (Guitar on a song with no guitar, for example) is left out and folded into the Other stem. The folder opens when the split finishes.
 
