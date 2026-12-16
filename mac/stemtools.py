@@ -18,7 +18,7 @@ AUDIO_EXT = {".wav", ".flac", ".mp3", ".m4a", ".aiff", ".aif", ".ogg", ".opus"}
 
 # Each step keeps its remainder, so the stems still add up to the original mix.
 # The synth and orchestra models both take most of what they are given, so the
-# one that runs first wins: orchestra unless --synthfirst is given. The orchestra
+# one that runs first wins: orchestra with --orch, synth with --orchsynth. The orchestra
 # is only looked for with --orch.
 FOUR_STEM = "4S-SCNet-XL-ZFTurbo"
 KEYS = "xlance_key_mss.ckpt"
@@ -551,12 +551,12 @@ def main():
         fail("Commands: audiodownload, videodownload, stemsplit, stemdownload")
     command = sys.argv[1]
     words = sys.argv[2:]
-    synth_first = "--synthfirst" in words
+    synth_first = "--orchsynth" in words
     skip_empty = "--skipempty" in words
     no_vocal = "--novocal" in words
     orch_only = "--orchonly" in words
-    orch_split = orch_only or "--orch" in words
-    switches = ("--synthfirst", "--skipempty", "--novocal", "--orch", "--orchonly")
+    orch_split = orch_only or synth_first or "--orch" in words
+    switches = ("--orchsynth", "--skipempty", "--novocal", "--orch", "--orchonly")
     arg = " ".join(word for word in words if word not in switches).strip().strip('"')
     cfg = load_config()
 

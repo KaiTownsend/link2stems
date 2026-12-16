@@ -69,15 +69,13 @@ Add `--orchonly` for music that is all orchestra. It separates the orchestra and
 stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orchonly
 ```
 
-### Mostly synths, some orchestra: `--synthfirst`
+### Orchestra with a lot of synths: `--orchsynth`
 
-With `--orch`, the orchestra is found before the synths. Add `--synthfirst` as well when the song is mostly synths, so they are found first:
+`--orch` finds the orchestra before the synths. Use `--orchsynth` instead when the song is mostly synths with some orchestra, so the synths are found first. Everything else is the same as `--orch`:
 
 ```
-stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orch --synthfirst
+stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orchsynth
 ```
-
-It makes no difference without `--orch`.
 
 ### Instrumental songs: `--novocal`
 
