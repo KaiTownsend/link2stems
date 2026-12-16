@@ -125,39 +125,53 @@ def run_model(cfg, model, input_path, out_dir):
 
 
 SECTION_MODEL = "mvsep_mega_model_bs_roformer_53_stems_v1.ckpt"
-SECTION_CONFIG = "mvsep_mega_model_bs_roformer_53_stems.yaml"
-SECTION_SOURCE = "https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.21"
+STRINGS_MODEL = "gilliaan_bsroformer_bowedstrings_v2.ckpt"
+# model: (settings file, where both come from, what to call it, size)
+ORCHESTRA_MODELS = {
+    STRINGS_MODEL: ("gilliaan_bsroformer_bowedstrings_v2.yaml",
+                    "https://huggingface.co/gilliaan/Stem-Separation-Models/resolve/main/BowedStrings/BandSplitRoformer",
+                    "strings", "300 MB"),
+    SECTION_MODEL: ("mvsep_mega_model_bs_roformer_53_stems.yaml",
+                    "https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.21",
+                    "orchestra sections", "1.4 GB"),
+}
 
 
-def get_section_model(cfg):
-    """--orchsplit: for music with an orchestra. One large model first takes
-    Strings, Brass, Woodwinds and the percussion; the usual chain then runs on
-    what is left. Orchestral sound that is still left at the end is saved as
-    Unsorted Orchestra. --orchsplitonly stops after the orchestra. The
-    model is downloaded the first time it is asked for."""
+def get_orchestra_models(cfg):
+    """--orchsplit: for music with an orchestra. A strings model takes the Strings
+    first, then one large model takes Brass, Woodwinds, the percussion and any
+    strings still there; the usual chain then runs on what is left. Orchestral
+    sound that is still left at the end is saved as Unsorted Orchestra.
+    --orchsplitonly stops after the orchestra, with one last pass for Keys. The
+    two models are downloaded the first time they are asked for."""
     folder = Path(cfg["modelsDir"]) / "MDX_Net_Models"
     data = folder / "model_data"
     (data / "mdx_c_configs").mkdir(parents=True, exist_ok=True)
-    config, model = data / "mdx_c_configs" / SECTION_CONFIG, folder / SECTION_MODEL
-    try:
-        if not config.is_file():
-            urllib.request.urlretrieve(f"{SECTION_SOURCE}/{SECTION_CONFIG}", str(config))
-        if not model.is_file():
-            print("Downloading the orchestra sections model (1.4 GB, first time only)...", flush=True)
-            part = model.with_name(model.name + ".part")
-            urllib.request.urlretrieve(f"{SECTION_SOURCE}/{SECTION_MODEL}", str(part))
-            os.replace(part, model)
-    except OSError as error:
-        fail(f"The orchestra sections model could not be downloaded: {error}")
-    # UVR knows a model by the MD5 of its last 10,000 KiB; this file tells it which settings to use.
-    with open(model, "rb") as stream:
-        tail = 10000 * 1024
-        if model.stat().st_size > tail:
-            stream.seek(-tail, os.SEEK_END)
-        card = data / (hashlib.md5(stream.read()).hexdigest() + ".json")
-    if not card.is_file():
-        card.write_text(json.dumps({"config_yaml": SECTION_CONFIG, "is_roformer": True,
-                                    "model_type": "BS-Roformer", "is_karaoke": False}))
+    for name, (config_name, source, what, size) in ORCHESTRA_MODELS.items():
+        config, model = data / "mdx_c_configs" / config_name, folder / name
+        try:
+            if not config.is_file():
+                urllib.request.urlretrieve(f"{source}/{config_name}", str(config))
+                # UVR needs this setting spelled out for the strings model.
+                text = config.read_text()
+                if name == STRINGS_MODEL and "zero_dc" not in text:
+                    config.write_text(re.sub(r"(?m)^model:[ \t]*$", "model:\n  zero_dc: true", text))
+            if not model.is_file():
+                print(f"Downloading the {what} model ({size}, first time only)...", flush=True)
+                part = model.with_name(model.name + ".part")
+                urllib.request.urlretrieve(f"{source}/{name}", str(part))
+                os.replace(part, model)
+        except OSError as error:
+            fail(f"The {what} model could not be downloaded: {error}")
+        # UVR knows a model by the MD5 of its last 10,000 KiB; this file tells it which settings to use.
+        with open(model, "rb") as stream:
+            tail = 10000 * 1024
+            if model.stat().st_size > tail:
+                stream.seek(-tail, os.SEEK_END)
+            card = data / (hashlib.md5(stream.read()).hexdigest() + ".json")
+        if not card.is_file():
+            card.write_text(json.dumps({"config_yaml": config_name, "is_roformer": True,
+                                        "model_type": "BS-Roformer", "is_karaoke": False}))
 
 
 # The order the stems are numbered in.
@@ -276,8 +290,8 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
 
         step_count = 6 if synth_first else 7
         if orch_split:
-            step_count = 3 if orch_only else step_count + 2
-            get_section_model(cfg)
+            step_count = 5 if orch_only else step_count + 3
+            get_orchestra_models(cfg)
         print(f"Splitting (synth first): {song.name}" if synth_first else f"Splitting: {song.name}")
         # The time estimate comes from how long the last split with the same number of steps took on
         # this computer, with half as much again added. Until there has been one, it is a cautious guess.
@@ -321,13 +335,6 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
             by how loud each one is, and never more than half as loud as the section itself.
             A section heard for under 3% of the song is taken for stray sound and joins the
             leftover first. Returns the file with what no section claimed."""
-            level = -20.0
-            text = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(mix), "-af", "volumedetect",
-                                   "-f", "null", "-"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT
-                                  ).stdout.decode("utf-8", "replace")
-            found_level = re.search(r"mean_volume: (-?[\d.]+) dB", text)
-            if found_level:
-                level = float(found_level.group(1))
             playing, stray = [], []
             for name in sections:
                 path = out / f"{base} ({name}).wav"
@@ -379,28 +386,52 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
             if subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(source), "-ar", "44100", "-ac", "2",
                                "-c:a", "pcm_f32le", str(mix)]).returncode != 0:
                 fail("ffmpeg could not read the song.")
+            level = -20.0
+            text = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(mix), "-af", "volumedetect",
+                                   "-f", "null", "-"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+                                  ).stdout.decode("utf-8", "replace")
+            found_level = re.search(r"mean_volume: (-?[\d.]+) dB", text)
+            if found_level:
+                level = float(found_level.group(1))
             sections = {"Strings": "Bowed Strings", "Brass": "Brass", "Woodwinds": "Woodwind"}
-            first = step(1, "Strings, Brass, Woodwinds", SECTION_MODEL, mix)
+
+            # The large model misses a lot of the strings on some recordings, so a strings model goes first.
+            strings = stem_file(step(1, "Strings", STRINGS_MODEL, mix), "Strings")
+            no_strings = take_out(mix, [strings], work / "no-strings.wav")
+
+            first = step(2, "Brass, Woodwinds", SECTION_MODEL, no_strings)
             found = [stem_file(first, stem) for stem in sections.values()]
             percussion = stem_file(first, "Percussion")
-            left = take_out(mix, found + [percussion], work / "left.wav")
+            left = take_out(no_strings, found + [percussion], work / "left.wav")
 
             # A second pass on what is left finds the sections the louder ones were hiding.
-            second = step(2, "Hidden parts", SECTION_MODEL, left)
+            second = step(3, "Hidden parts", SECTION_MODEL, left)
             more = [stem_file(second, stem) for stem in sections.values()]
             for name, one, two in zip(sections, found, more):
-                save(combine(one, two, work / f"{name}.wav"), name)
+                both = combine(one, two, work / f"{name}.wav")
+                if name == "Strings":
+                    both = combine(both, strings, work / "all-strings.wav")
+                save(both, name)
             if orch_only:
                 # The model's kit and percussion outputs overlap, so the kit is only taken once the percussion is out.
                 kit = stem_file(second, "Drums")
                 rest = take_out(left, more + [kit], work / "no-sections.wav")
                 save(combine(percussion, kit, work / "drums.wav"), "Drums")
-                folder = step(3, "Rest of the orchestra", ORCHESTRA, rest)
+                folder = step(4, "Rest of the orchestra", ORCHESTRA, rest)
                 save(join_sections(stem_file(folder, "Orchestra")), "Unsorted Orchestra")
-                save(stem_file(folder, "No Orchestra"), "Other")
+                # Keys are only kept when there is a real part; a trace stays in Other.
+                other = stem_file(folder, "No Orchestra")
+                folder = step(5, "Keys", KEYS, other)
+                keys = stem_file(folder, "Keys")
+                if loud(keys, level - 15)[1] < 0.03:
+                    print("  Hardly any: Keys (left in Other)")
+                    save(other, "Other")
+                else:
+                    save(keys, "Keys")
+                    save(stem_file(folder, "No Keys"), "Other")
             else:
                 chain_from = take_out(left, more, work / "no-sections.wav")
-                first_step = 2
+                first_step = 3
         if not orch_only:
             folder = step(1, "Drums, Bass, Vocals", FOUR_STEM, chain_from)
             save(stem_file(folder, "Bass"), "Bass")

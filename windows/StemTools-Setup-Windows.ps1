@@ -358,43 +358,53 @@ function Split-Song($file) {
     $stepCount = 7
     if ($synthFirst) { $stepCount = 6 }
 
-    # --orchsplit: for music with an orchestra. One large model first takes Strings,
-    # Brass, Woodwinds and the percussion; the usual chain then runs on what is left.
-    # Orchestral sound that is still left at the end is saved as Unsorted Orchestra.
-    # --orchsplitonly stops after the orchestra. The model is downloaded the first
-    # time it is asked for.
+    # --orchsplit: for music with an orchestra. A strings model takes the Strings first, then
+    # one large model takes Brass, Woodwinds, the percussion and any strings still there; the
+    # usual chain then runs on what is left. Orchestral sound that is still left at the end is
+    # saved as Unsorted Orchestra. --orchsplitonly stops after the orchestra, with one last
+    # pass for Keys. The two models are downloaded the first time they are asked for.
     $sectionModel = 'mvsep_mega_model_bs_roformer_53_stems_v1.ckpt'
+    $stringsModel = 'gilliaan_bsroformer_bowedstrings_v2.ckpt'
     if ($orchSplit) {
-        $stepCount += 2
-        if ($orchOnly) { $stepCount = 3 }
+        $stepCount += 3
+        if ($orchOnly) { $stepCount = 5 }
         $mdxDir  = Join-Path (Split-Path -Parent $uvr) 'models\MDX_Net_Models'
-        $ckpt    = Join-Path $mdxDir $sectionModel
         $dataDir = Join-Path $mdxDir 'model_data'
-        $yaml    = Join-Path $dataDir 'mdx_c_configs\mvsep_mega_model_bs_roformer_53_stems.yaml'
-        $from    = 'https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.21'
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $yaml) | Out-Null
-        if (-not (Test-Path -LiteralPath $yaml)) {
-            & curl.exe -fsSL -o $yaml "$from/mvsep_mega_model_bs_roformer_53_stems.yaml"
-            if ($LASTEXITCODE -ne 0) { Stop-WithError 'The orchestra sections model settings could not be downloaded.' }
+        New-Item -ItemType Directory -Force -Path (Join-Path $dataDir 'mdx_c_configs') | Out-Null
+
+        function Install-Model($ckptName, $yamlName, $from, $what, $size) {
+            $ckpt = Join-Path $mdxDir $ckptName
+            $yaml = Join-Path $dataDir "mdx_c_configs\$yamlName"
+            if (-not (Test-Path -LiteralPath $yaml)) {
+                & curl.exe -fsSL -o $yaml "$from/$yamlName"
+                if ($LASTEXITCODE -ne 0) { Stop-WithError "The $what model settings could not be downloaded." }
+                # UVR needs this setting spelled out for the strings model.
+                $text = [IO.File]::ReadAllText($yaml)
+                if ($ckptName -eq $stringsModel -and $text -notmatch 'zero_dc') {
+                    [IO.File]::WriteAllText($yaml, ($text -replace '(?m)^model:[ \t]*\r?$', "model:`n  zero_dc: true"))
+                }
+            }
+            if (-not (Test-Path -LiteralPath $ckpt)) {
+                Write-Host "Downloading the $what model ($size, first time only)..."
+                & curl.exe -fL --retry 3 -# -o "$ckpt.part" "$from/$ckptName"
+                if ($LASTEXITCODE -ne 0) { Stop-WithError "The $what model could not be downloaded." }
+                Move-Item -LiteralPath "$ckpt.part" -Destination $ckpt -Force
+            }
+            # UVR knows a model by the MD5 of its last 10,000 KiB; this file tells it which settings to use.
+            $stream = [IO.File]::OpenRead($ckpt)
+            try {
+                $tail = 10000 * 1024
+                if ($stream.Length -gt $tail) { [void]$stream.Seek(-$tail, 'End') }
+                $hash = -join ([Security.Cryptography.MD5]::Create().ComputeHash($stream) | ForEach-Object { $_.ToString('x2') })
+            }
+            finally { $stream.Dispose() }
+            $card = Join-Path $dataDir "$hash.json"
+            if (-not (Test-Path -LiteralPath $card)) {
+                [IO.File]::WriteAllText($card, '{"config_yaml": "' + $yamlName + '", "is_roformer": true, "model_type": "BS-Roformer", "is_karaoke": false}')
+            }
         }
-        if (-not (Test-Path -LiteralPath $ckpt)) {
-            Write-Host 'Downloading the orchestra sections model (1.4 GB, first time only)...'
-            & curl.exe -fL --retry 3 -# -o "$ckpt.part" "$from/$sectionModel"
-            if ($LASTEXITCODE -ne 0) { Stop-WithError 'The orchestra sections model could not be downloaded.' }
-            Move-Item -LiteralPath "$ckpt.part" -Destination $ckpt -Force
-        }
-        # UVR knows a model by the MD5 of its last 10,000 KiB; this file tells it which settings to use.
-        $stream = [IO.File]::OpenRead($ckpt)
-        try {
-            $tail = 10000 * 1024
-            if ($stream.Length -gt $tail) { [void]$stream.Seek(-$tail, 'End') }
-            $hash = -join ([Security.Cryptography.MD5]::Create().ComputeHash($stream) | ForEach-Object { $_.ToString('x2') })
-        }
-        finally { $stream.Dispose() }
-        $card = Join-Path $dataDir "$hash.json"
-        if (-not (Test-Path -LiteralPath $card)) {
-            [IO.File]::WriteAllText($card, '{"config_yaml": "mvsep_mega_model_bs_roformer_53_stems.yaml", "is_roformer": true, "model_type": "BS-Roformer", "is_karaoke": false}')
-        }
+        Install-Model $stringsModel 'gilliaan_bsroformer_bowedstrings_v2.yaml' 'https://huggingface.co/gilliaan/Stem-Separation-Models/resolve/main/BowedStrings/BandSplitRoformer' 'strings' '300 MB'
+        Install-Model $sectionModel 'mvsep_mega_model_bs_roformer_53_stems.yaml' 'https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.21' 'orchestra sections' '1.4 GB'
     }
     try {
         if ($synthFirst) { Write-Host "Splitting (synth first): $($file.Name)" } else { Write-Host "Splitting: $($file.Name)" }
@@ -445,6 +455,10 @@ function Split-Song($file) {
             & ffmpeg -v error -y -i $source.FullName -ar 44100 -ac 2 -c:a pcm_f32le $mix
             if ($LASTEXITCODE -ne 0) { Stop-WithError 'ffmpeg could not read the song.' }
 
+            $level = -20.0
+            $m = [regex]::Match((& ffmpeg -hide_banner -nostats -i $mix -af volumedetect -f null - 2>&1 | Out-String), 'mean_volume: (-?[\d.]+) dB')
+            if ($m.Success) { $level = [double]$m.Groups[1].Value }
+
             function Remove-Stems($from, $stems, $outPath) {
                 $inputs = @('-i', $from); $labels = ''
                 for ($i = 0; $i -lt $stems.Count; $i++) { $inputs += '-i'; $inputs += $stems[$i]; $labels += "[$($i + 1):a]" }
@@ -460,9 +474,6 @@ function Split-Song($file) {
             # A section heard for under 3% of the song is taken for stray sound and joins the
             # leftover first. Returns the file with what no section claimed.
             function Join-Sections($leftover) {
-                $level = -20.0
-                $m = [regex]::Match((& ffmpeg -hide_banner -nostats -i $mix -af volumedetect -f null - 2>&1 | Out-String), 'mean_volume: (-?[\d.]+) dB')
-                if ($m.Success) { $level = [double]$m.Groups[1].Value }
                 $playing = @(); $stray = @()
                 foreach ($name in $sections.Keys) {
                     $path = Join-Path $out "$base ($name).wav"
@@ -510,18 +521,26 @@ function Split-Song($file) {
             }
 
             $sections = [ordered]@{ 'Strings' = 'Bowed Strings'; 'Brass' = 'Brass'; 'Woodwinds' = 'Woodwind' }
-            $d1 = Invoke-Step 1 'Strings, Brass, Woodwinds' $sectionModel $mix
+            # The large model misses a lot of the strings on some recordings, so a strings model goes first.
+            $d0 = Invoke-Step 1 'Strings' $stringsModel $mix
+            $strings = Get-StemFile $d0 'Strings'
+            $noStrings = Join-Path $work 'no-strings.wav'
+            Remove-Stems $mix @($strings.FullName) $noStrings
+
+            $d1 = Invoke-Step 2 'Brass, Woodwinds' $sectionModel $noStrings
             $found = @($sections.Values | ForEach-Object { (Get-StemFile $d1 $_).FullName })
             $percussion = Get-StemFile $d1 'Percussion'
             $left = Join-Path $work 'left.wav'
-            Remove-Stems $mix ($found + $percussion.FullName) $left
+            Remove-Stems $noStrings ($found + $percussion.FullName) $left
 
             # A second pass on what is left finds the sections the louder ones were hiding.
-            $d2 = Invoke-Step 2 'Hidden parts' $sectionModel $left
+            $d2 = Invoke-Step 3 'Hidden parts' $sectionModel $left
             $more = @($sections.Values | ForEach-Object { (Get-StemFile $d2 $_).FullName })
             $i = 0
             foreach ($name in $sections.Keys) {
-                Save-Stem (Merge-Audio $found[$i] $more[$i] $false (Join-Path $work "$name.wav")) $name
+                $sum = Merge-Audio $found[$i] $more[$i] $false (Join-Path $work "$name.wav")
+                if ($name -eq 'Strings') { $sum = Merge-Audio $sum.FullName $strings.FullName $false (Join-Path $work 'all-strings.wav') }
+                Save-Stem $sum $name
                 $i++
             }
             $rest = Join-Path $work 'no-sections.wav'
@@ -530,14 +549,25 @@ function Split-Song($file) {
                 $kit = Get-StemFile $d2 'Drums'
                 Remove-Stems $left ($more + $kit.FullName) $rest
                 Save-Stem (Merge-Audio $percussion.FullName $kit.FullName $false (Join-Path $work 'drums.wav')) 'Drums'
-                $d = Invoke-Step 3 'Rest of the orchestra' $models.Orchestra $rest
+                $d = Invoke-Step 4 'Rest of the orchestra' $models.Orchestra $rest
                 Save-Stem (Get-Item -LiteralPath (Join-Sections (Get-StemFile $d 'Orchestra').FullName)) 'Unsorted Orchestra'
-                Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
+                # Keys are only kept when there is a real part; a trace stays in Other.
+                $other = Get-StemFile $d 'No Orchestra'
+                $d = Invoke-Step 5 'Keys' $models.Keys $other.FullName
+                $keys = Get-StemFile $d 'Keys'
+                if ((Get-Loud $keys.FullName ($level - 15)).Share -lt 0.03) {
+                    Write-Host '  Hardly any: Keys (left in Other)'
+                    Save-Stem $other 'Other'
+                }
+                else {
+                    Save-Stem $keys 'Keys'
+                    Save-Stem (Get-StemFile $d 'No Keys') 'Other'
+                }
             }
             else {
                 Remove-Stems $left $more $rest
                 $chainFrom = $rest
-                $firstStep = 2
+                $firstStep = 3
             }
         }
         if (-not $orchOnly) {
