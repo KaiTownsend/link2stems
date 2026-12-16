@@ -1,4 +1,4 @@
-# link2stems
+﻿# link2stems
 
 Four commands for your terminal, on Windows and Mac:
 
@@ -44,7 +44,9 @@ stemdownload https://www.youtube.com/watch?v=VIDEO_ID
 - `stemsplit` followed by a file's full path splits that exact file.
 - You can also type a download command on its own and paste the link when it asks. Do that, or put the link in quotes, when the link contains `&`.
 
-Each song gets its own folder holding the stems and a copy of the full song. A stem with nothing in it (Guitar on a song with no guitar, for example) is left out and folded into Other. The folder opens when the split finishes.
+Each song gets its own folder holding the stems and a copy of the full song. The stems are numbered, so they always sort in the same order: Keys, Vocals, Synth, Guitar, Drums, Bass, Other, then the orchestra. A stem with nothing in it (Guitar on a song with no guitar, for example) is left out and folded into Other. The folder opens when the split finishes.
+
+A split starts by saying roughly how long it will take, and shows a running clock while it works.
 
 ### Songs built on synths: `--synth`
 
@@ -75,8 +77,28 @@ Add `--novocal` to `stemsplit` or `stemdownload` when a song has no singing. No 
 stemdownload https://www.youtube.com/watch?v=VIDEO_ID --novocal
 ```
 
-The three options can be combined.
+### Orchestral music: `--orchsplit`
+
+Add `--orchsplit` to `stemsplit` or `stemdownload` when a song has an orchestra and you want its sections apart. Instead of one Orchestra stem you get Strings, Brass and Woodwinds, alongside the usual stems. Orchestral percussion goes to Drums:
+
+```
+stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orchsplit
+```
+
+Orchestral sound that belongs to no single section is saved as Unsorted Orchestra. A section that is hardly heard in the song is left out and goes there too.
+
+The first time you use it, one more model is downloaded (1.4 GB). A split takes a little longer than usual.
+
+### Only the orchestra: `--orchsplitonly`
+
+Add `--orchsplitonly` for music that is all orchestra. You get Strings, Brass, Woodwinds, Drums, Unsorted Orchestra and Other, and nothing else. It is the quickest split:
+
+```
+stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orchsplitonly
+```
+
+The options can be combined.
 
 ## Credits
 
-This repository contains only setup and wrapper scripts. They download and use [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](https://ffmpeg.org), [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui), the SCNet XL model from [Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training) and the [xlance MSR](https://huggingface.co/chenxie95/xlance-msr-ckpt) models, each under its own licence.
+This repository contains only setup and wrapper scripts. They download and use [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](https://ffmpeg.org), [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui), the SCNet XL and MVSep Mega models from [Music-Source-Separation-Training](https://github.com/ZFTurbo/Music-Source-Separation-Training) and the [xlance MSR](https://huggingface.co/chenxie95/xlance-msr-ckpt) models, each under its own licence.
