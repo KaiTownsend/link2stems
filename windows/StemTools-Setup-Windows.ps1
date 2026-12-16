@@ -393,7 +393,11 @@ function Split-Song($file) {
         $chainFrom = $source.FullName
         $firstStep = 0
         $percussion = $null
+        # With the sections out, what the orchestra model finds is only the part no section claimed.
+        $orchName = 'Orchestra'
         if ($orchSplit) {
+            $orchName = 'Unsorted Orchestra'
+            Remove-Item -LiteralPath (Join-Path $out "$base (Orchestra).wav") -Force -ErrorAction SilentlyContinue
             # The model works at 44.1 kHz; the song is brought to that first so its stems can be taken away from it.
             $mix = Join-Path $work 'mix.wav'
             & ffmpeg -v error -y -i $source.FullName -ar 44100 -ac 2 -c:a pcm_f32le $mix
@@ -430,9 +434,8 @@ function Split-Song($file) {
                 $kit = Get-StemFile $d2 'Drums'
                 Remove-Stems $left ($more + $kit.FullName) $rest
                 Save-Stem (Merge-Audio $percussion.FullName $kit.FullName $false (Join-Path $work 'drums.wav')) 'Drums'
-                # Orchestra is the orchestral sound no section claimed, which keeps it out of Other.
                 $d = Invoke-Step 3 'Rest of the orchestra' $models.Orchestra $rest
-                Save-Stem (Get-StemFile $d 'Orchestra') 'Orchestra'
+                Save-Stem (Get-StemFile $d 'Orchestra') $orchName
                 Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
             }
             else {
@@ -442,7 +445,7 @@ function Split-Song($file) {
             }
         }
         else {
-            foreach ($name in 'Strings', 'Brass', 'Woodwinds') { Remove-Item -LiteralPath (Join-Path $out "$base ($name).wav") -Force -ErrorAction SilentlyContinue }
+            foreach ($name in 'Strings', 'Brass', 'Woodwinds', 'Unsorted Orchestra') { Remove-Item -LiteralPath (Join-Path $out "$base ($name).wav") -Force -ErrorAction SilentlyContinue }
         }
         if (-not $orchOnly) {
             $d = Invoke-Step 1 'Drums, Bass, Vocals' $models.FourStem $chainFrom
@@ -480,7 +483,7 @@ function Split-Song($file) {
                 Save-Stem $synth 'Synth'
                 $d = Invoke-Step 7 'Orchestra' $models.Orchestra $noSynth.FullName
             }
-            Save-Stem (Get-StemFile $d 'Orchestra') 'Orchestra'
+            Save-Stem (Get-StemFile $d 'Orchestra') $orchName
             Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
         }
     }
@@ -497,7 +500,7 @@ function Split-Song($file) {
         $total - $quiet
     }
     $empty = @()
-    foreach ($stem in 'Drums', 'Bass', 'Vocals', 'Keys', 'Guitar', 'Synth', 'Orchestra', 'Strings', 'Brass', 'Woodwinds') {
+    foreach ($stem in 'Drums', 'Bass', 'Vocals', 'Keys', 'Guitar', 'Synth', 'Orchestra', 'Unsorted Orchestra', 'Strings', 'Brass', 'Woodwinds') {
         if (-not (Test-Path -LiteralPath (Join-Path $out "$base ($stem).wav"))) { continue }
         if ((Get-LoudSeconds (Join-Path $out "$base ($stem).wav")) -lt 1.0) { $empty += $stem }
     }

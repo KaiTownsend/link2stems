@@ -269,7 +269,10 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
             return out_path
 
         chain_from, first_step, percussion = source, 0, None
+        # With the sections out, what the orchestra model finds is only the part no section claimed.
+        orch_name = "Unsorted Orchestra" if orch_split else "Orchestra"
         if orch_split:
+            clear(("Orchestra",))
             # The model works at 44.1 kHz; the song is brought to that first so its stems can be taken away from it.
             mix = work / "mix.wav"
             if subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(source), "-ar", "44100", "-ac", "2",
@@ -292,15 +295,14 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
                 kit = stem_file(second, "Drums")
                 rest = take_out(left, more + [kit], work / "no-sections.wav")
                 save(combine(percussion, kit, work / "drums.wav"), "Drums")
-                # Orchestra is the orchestral sound no section claimed, which keeps it out of Other.
                 folder = step(3, "Rest of the orchestra", ORCHESTRA, rest)
-                save(stem_file(folder, "Orchestra"), "Orchestra")
+                save(stem_file(folder, "Orchestra"), orch_name)
                 save(stem_file(folder, "No Orchestra"), "Other")
             else:
                 chain_from = take_out(left, more, work / "no-sections.wav")
                 first_step = 2
         else:
-            clear(("Strings", "Brass", "Woodwinds"))
+            clear(("Strings", "Brass", "Woodwinds", "Unsorted Orchestra"))
         if not orch_only:
             folder = step(1, "Drums, Bass, Vocals", FOUR_STEM, chain_from)
             save(stem_file(folder, "Bass"), "Bass")
@@ -336,11 +338,11 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
                 no_synth = combine(rest, synth, work / "no-synth.wav", subtract=True)
                 save(synth, "Synth")
                 folder = step(7, "Orchestra", ORCHESTRA, no_synth)
-            save(stem_file(folder, "Orchestra"), "Orchestra")
+            save(stem_file(folder, "Orchestra"), orch_name)
             save(stem_file(folder, "No Orchestra"), "Other")
 
     # A stem above -30 dB for less than a second in total is folded into Other.
-    empty = [stem for stem in ("Drums", "Bass", "Vocals", "Keys", "Guitar", "Synth", "Orchestra", "Strings", "Brass", "Woodwinds")
+    empty = [stem for stem in ("Drums", "Bass", "Vocals", "Keys", "Guitar", "Synth", "Orchestra", "Unsorted Orchestra", "Strings", "Brass", "Woodwinds")
              if (out / f"{base} ({stem}).wav").exists() and loud_seconds(out / f"{base} ({stem}).wav") < 1.0]
     if empty:
         other = out / f"{base} (Other).wav"
