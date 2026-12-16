@@ -1,13 +1,6 @@
 # link2stems
 
-Four commands for your terminal, on Windows and Mac:
-
-| Command | What it does |
-|---|---|
-| `audiodownload <link>` | Saves a YouTube link's audio as WAV |
-| `videodownload <link>` | Saves a YouTube link as MP4 (up to 1080p) |
-| `stemsplit [song name]` | Splits a song into 7 stems: Drums, Bass, Vocals, Keys, Guitar, Synth, Other |
-| `stemdownload <link>` | Downloads a song and splits it in one go |
+This is a terminal-based stem splitter that can split Drums, Bass, Vocals, Keys, Guitar, Synth, Strings, Brass, and Woodwinds directly from a Youtube link.
 
 ## Install
 
@@ -33,35 +26,40 @@ Splitting is fastest on a Windows PC with an NVIDIA graphics card or a Mac with 
 
 To update or change the folders, run the same line again. It starts from your current folders and only downloads what is new.
 
+## Commands
+
+Four commands for your terminal, on Windows and Mac:
+
+| Command | What it does |
+|---|---|
+| `audiodownload <link>` | Saves a YouTube link's audio as WAV |
+| `videodownload <link>` | Saves a YouTube link as MP4 (up to 1080p) |
+| `stemsplit [song name]` | Splits a song into 7 stems: Drums, Bass, Vocals, Keys, Guitar, Synth, Other |
+| `stemdownload <link>` | Downloads a song and splits it in one go |
+
 ## Use
 
 ```
 stemdownload https://www.youtube.com/watch?v=VIDEO_ID
 ```
 
-- `stemsplit` on its own splits the song you downloaded most recently.
-- `stemsplit some words` splits the song whose name contains those words.
-- `stemsplit` followed by a file's full path splits that exact file.
-- You can also type a download command on its own and paste the link when it asks. Do that, or put the link in quotes, when the link contains `&`.
-
-Each song gets its own folder holding the stems and a copy of the full song. The stems are numbered, so they always sort in the same order: Keys, Vocals, Synth, Guitar, Drums, Bass, then any orchestra stems, with Other last. A stem with nothing in it (Guitar on a song with no guitar, for example) is left out and folded into Other. So is a stem that only holds a few faint scraps. The folder opens when the split finishes.
+Each song gets its own folder holding the stems and a copy of the full song. A stem with nothing in it (Guitar on a song with no guitar, for example) is left out and folded into Other. So is a stem that only holds a few faint scraps. The folder opens when the split finishes.
 
 A split starts by saying roughly how long it will take, and shows a running clock while it works.
 
 ### Orchestral music: `--orch`
 
+Synths can sometimes bleed into the Strings, Brass or Woodwinds stems. There is no way to prevent that completely.
+
 A normal split does not look for an orchestra, which keeps it quick. Add `--orch` to `stemsplit` or `stemdownload` when a song has one. You get Strings, Brass and Woodwinds alongside the usual stems, and orchestral percussion goes to Drums:
 
 ```
 stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orch
-stemsplit some words --orch
 ```
 
 Orchestral sound that belongs to no single section is saved as Unsorted Orchestra. A section that is hardly heard in the song is left out and goes there too.
 
 The first time you use it, two more models are downloaded (1.7 GB together). A split takes two to three times as long as a normal one.
-
-Expect some bleed between the orchestra and Synth stems.
 
 ### Only the orchestra: `--orchonly`
 
@@ -105,7 +103,7 @@ The options can be combined.
 link2stems uninstall
 ```
 
-This removes the commands and what the setup installed for them. Your downloaded audio, video and stems are left where they are. If you set it up before this command existed, run the setup line again first.
+This removes the commands and what the setup installed for them. Your downloaded audio, video and stems are left where they are.
 
 ## Credits
 
