@@ -142,11 +142,11 @@ ORCHESTRA_MODELS = {
 
 
 def get_orchestra_models(cfg):
-    """--orchsplit: for music with an orchestra. A strings model takes the Strings
+    """--orch: for music with an orchestra. A strings model takes the Strings
     first, then one large model takes Brass, Woodwinds, the percussion and any
     strings still there; the usual chain then runs on what is left. Orchestral
     sound that is still left at the end is saved as Unsorted Orchestra.
-    --orchsplitonly stops after the orchestra. The two models are downloaded
+    --orchonly stops after the orchestra. The two models are downloaded
     the first time they are asked for."""
     folder = Path(cfg["modelsDir"]) / "MDX_Net_Models"
     data = folder / "model_data"
@@ -545,9 +545,9 @@ def main():
     synth_first = "--synth" in words
     skip_empty = "--skipempty" in words
     no_vocal = "--novocal" in words
-    orch_only = "--orchsplitonly" in words
-    orch_split = orch_only or "--orchsplit" in words
-    switches = ("--synth", "--skipempty", "--novocal", "--orchsplit", "--orchsplitonly")
+    orch_only = "--orchonly" in words
+    orch_split = orch_only or "--orch" in words
+    switches = ("--synth", "--skipempty", "--novocal", "--orch", "--orchonly")
     arg = " ".join(word for word in words if word not in switches).strip().strip('"')
     cfg = load_config()
 

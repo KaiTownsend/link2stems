@@ -77,24 +77,24 @@ Add `--novocal` to `stemsplit` or `stemdownload` when a song has no singing. No 
 stemdownload https://www.youtube.com/watch?v=VIDEO_ID --novocal
 ```
 
-### Orchestral music: `--orchsplit`
+### Orchestral music: `--orch`
 
-Add `--orchsplit` to `stemsplit` or `stemdownload` when a song has an orchestra and you want its sections apart. Instead of one Orchestra stem you get Strings, Brass and Woodwinds, alongside the usual stems. Orchestral percussion goes to Drums:
+Add `--orch` to `stemsplit` or `stemdownload` when a song has an orchestra and you want its sections apart. Instead of one Orchestra stem you get Strings, Brass and Woodwinds, alongside the usual stems. Orchestral percussion goes to Drums:
 
 ```
-stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orchsplit
+stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orch
 ```
 
 Orchestral sound that belongs to no single section is saved as Unsorted Orchestra. A section that is hardly heard in the song is left out and goes there too.
 
 The first time you use it, two more models are downloaded (1.7 GB together). A split takes a little longer than usual.
 
-### Only the orchestra: `--orchsplitonly`
+### Only the orchestra: `--orchonly`
 
-Add `--orchsplitonly` for music that is all orchestra. It separates the orchestra and the drums, and nothing else: you get Strings, Brass, Woodwinds, Drums and Unsorted Orchestra. Everything that is not orchestra or drums (vocals, bass, keys, guitar, synths) stays together in Other. Use `--orchsplit` if you want those apart too.
+Add `--orchonly` for music that is all orchestra. It separates the orchestra and the drums, and nothing else: you get Strings, Brass, Woodwinds, Drums and Unsorted Orchestra. Everything that is not orchestra or drums (vocals, bass, keys, guitar, synths) stays together in Other. Use `--orch` if you want those apart too.
 
 ```
-stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orchsplitonly
+stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orchonly
 ```
 
 The options can be combined.

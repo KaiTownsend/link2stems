@@ -211,9 +211,9 @@ $cfg = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'stemtools.config.json'
 $synthFirst = @($Rest) -contains '--synth'
 $skipEmpty  = @($Rest) -contains '--skipempty'
 $noVocal    = @($Rest) -contains '--novocal'
-$orchOnly   = @($Rest) -contains '--orchsplitonly'
-$orchSplit  = $orchOnly -or (@($Rest) -contains '--orchsplit')
-$Rest = @($Rest | Where-Object { $_ -notin '--synth', '--skipempty', '--novocal', '--orchsplit', '--orchsplitonly' })
+$orchOnly   = @($Rest) -contains '--orchonly'
+$orchSplit  = $orchOnly -or (@($Rest) -contains '--orch')
+$Rest = @($Rest | Where-Object { $_ -notin '--synth', '--skipempty', '--novocal', '--orch', '--orchonly' })
 $arg = (($Rest -join ' ').Trim()).Trim('"')
 $audioExt = '.wav', '.flac', '.mp3', '.m4a', '.aiff', '.aif', '.ogg', '.opus'
 
@@ -372,10 +372,10 @@ function Split-Song($file) {
     $stepCount = 7
     if ($synthFirst) { $stepCount = 6 }
 
-    # --orchsplit: for music with an orchestra. A strings model takes the Strings first, then
+    # --orch: for music with an orchestra. A strings model takes the Strings first, then
     # one large model takes Brass, Woodwinds, the percussion and any strings still there; the
     # usual chain then runs on what is left. Orchestral sound that is still left at the end is
-    # saved as Unsorted Orchestra. --orchsplitonly stops after the orchestra. The two models
+    # saved as Unsorted Orchestra. --orchonly stops after the orchestra. The two models
     # are downloaded the first time they are asked for.
     $sectionModel = 'mvsep_mega_model_bs_roformer_53_stems_v1.ckpt'
     $stringsModel = 'gilliaan_bsroformer_bowedstrings_v2.ckpt'
