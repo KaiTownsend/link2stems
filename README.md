@@ -91,7 +91,7 @@ The first time you use it, two more models are downloaded (1.7 GB together). A s
 
 ### Only the orchestra: `--orchsplitonly`
 
-Add `--orchsplitonly` for music that is all orchestra. You get Strings, Brass, Woodwinds, Drums, Unsorted Orchestra and Other, plus Keys when the song has a real keys part:
+Add `--orchsplitonly` for music that is all orchestra. It separates the orchestra and the drums, and nothing else: you get Strings, Brass, Woodwinds, Drums and Unsorted Orchestra. Everything that is not orchestra or drums (vocals, bass, keys, guitar, synths) stays together in Other. Use `--orchsplit` if you want those apart too.
 
 ```
 stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orchsplitonly

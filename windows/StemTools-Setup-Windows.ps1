@@ -361,13 +361,13 @@ function Split-Song($file) {
     # --orchsplit: for music with an orchestra. A strings model takes the Strings first, then
     # one large model takes Brass, Woodwinds, the percussion and any strings still there; the
     # usual chain then runs on what is left. Orchestral sound that is still left at the end is
-    # saved as Unsorted Orchestra. --orchsplitonly stops after the orchestra, with one last
-    # pass for Keys. The two models are downloaded the first time they are asked for.
+    # saved as Unsorted Orchestra. --orchsplitonly stops after the orchestra. The two models
+    # are downloaded the first time they are asked for.
     $sectionModel = 'mvsep_mega_model_bs_roformer_53_stems_v1.ckpt'
     $stringsModel = 'gilliaan_bsroformer_bowedstrings_v2.ckpt'
     if ($orchSplit) {
         $stepCount += 3
-        if ($orchOnly) { $stepCount = 5 }
+        if ($orchOnly) { $stepCount = 4 }
         $mdxDir  = Join-Path (Split-Path -Parent $uvr) 'models\MDX_Net_Models'
         $dataDir = Join-Path $mdxDir 'model_data'
         New-Item -ItemType Directory -Force -Path (Join-Path $dataDir 'mdx_c_configs') | Out-Null
@@ -551,18 +551,7 @@ function Split-Song($file) {
                 Save-Stem (Merge-Audio $percussion.FullName $kit.FullName $false (Join-Path $work 'drums.wav')) 'Drums'
                 $d = Invoke-Step 4 'Rest of the orchestra' $models.Orchestra $rest
                 Save-Stem (Get-Item -LiteralPath (Join-Sections (Get-StemFile $d 'Orchestra').FullName)) 'Unsorted Orchestra'
-                # Keys are only kept when there is a real part; a trace stays in Other.
-                $other = Get-StemFile $d 'No Orchestra'
-                $d = Invoke-Step 5 'Keys' $models.Keys $other.FullName
-                $keys = Get-StemFile $d 'Keys'
-                if ((Get-Loud $keys.FullName ($level - 15)).Share -lt 0.03) {
-                    Write-Host '  Hardly any: Keys (left in Other)'
-                    Save-Stem $other 'Other'
-                }
-                else {
-                    Save-Stem $keys 'Keys'
-                    Save-Stem (Get-StemFile $d 'No Keys') 'Other'
-                }
+                Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
             }
             else {
                 Remove-Stems $left $more $rest

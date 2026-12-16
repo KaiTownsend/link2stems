@@ -142,8 +142,8 @@ def get_orchestra_models(cfg):
     first, then one large model takes Brass, Woodwinds, the percussion and any
     strings still there; the usual chain then runs on what is left. Orchestral
     sound that is still left at the end is saved as Unsorted Orchestra.
-    --orchsplitonly stops after the orchestra, with one last pass for Keys. The
-    two models are downloaded the first time they are asked for."""
+    --orchsplitonly stops after the orchestra. The two models are downloaded
+    the first time they are asked for."""
     folder = Path(cfg["modelsDir"]) / "MDX_Net_Models"
     data = folder / "model_data"
     (data / "mdx_c_configs").mkdir(parents=True, exist_ok=True)
@@ -290,7 +290,7 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
 
         step_count = 6 if synth_first else 7
         if orch_split:
-            step_count = 5 if orch_only else step_count + 3
+            step_count = 4 if orch_only else step_count + 3
             get_orchestra_models(cfg)
         print(f"Splitting (synth first): {song.name}" if synth_first else f"Splitting: {song.name}")
         # The time estimate comes from how long the last split with the same number of steps took on
@@ -419,16 +419,7 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
                 save(combine(percussion, kit, work / "drums.wav"), "Drums")
                 folder = step(4, "Rest of the orchestra", ORCHESTRA, rest)
                 save(join_sections(stem_file(folder, "Orchestra")), "Unsorted Orchestra")
-                # Keys are only kept when there is a real part; a trace stays in Other.
-                other = stem_file(folder, "No Orchestra")
-                folder = step(5, "Keys", KEYS, other)
-                keys = stem_file(folder, "Keys")
-                if loud(keys, level - 15)[1] < 0.03:
-                    print("  Hardly any: Keys (left in Other)")
-                    save(other, "Other")
-                else:
-                    save(keys, "Keys")
-                    save(stem_file(folder, "No Keys"), "Other")
+                save(stem_file(folder, "No Orchestra"), "Other")
             else:
                 chain_from = take_out(left, more, work / "no-sections.wav")
                 first_step = 3
