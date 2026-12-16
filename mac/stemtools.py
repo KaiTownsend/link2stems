@@ -18,7 +18,8 @@ AUDIO_EXT = {".wav", ".flac", ".mp3", ".m4a", ".aiff", ".aif", ".ogg", ".opus"}
 
 # Each step keeps its remainder, so the stems still add up to the original mix.
 # The synth and orchestra models both take most of what they are given, so the
-# one that runs first wins: orchestra by default, synth with --synth.
+# one that runs first wins: orchestra unless --synthfirst is given. The orchestra
+# is only looked for with --orch.
 FOUR_STEM = "4S-SCNet-XL-ZFTurbo"
 KEYS = "xlance_key_mss.ckpt"
 GUITAR = "xlance_gtr_mss.ckpt"
@@ -180,7 +181,7 @@ def get_orchestra_models(cfg):
 
 # The order the stems are numbered in.
 STEM_ORDER = ("Keys", "Vocals", "Synth", "Guitar", "Drums", "Bass",
-              "Strings", "Brass", "Woodwinds", "Orchestra", "Unsorted Orchestra", "Other")
+              "Strings", "Brass", "Woodwinds", "Unsorted Orchestra", "Other")
 
 
 def stem_file(folder, stem):
@@ -303,11 +304,12 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
                 print(flush=True)
             return folder
 
-        step_count = 6 if synth_first else 7
+        step_count = 4
         if orch_split:
-            step_count = 4 if orch_only else step_count + 3
+            step_count = 4 if orch_only else (9 if synth_first else 10)
             get_orchestra_models(cfg)
-        print(f"Splitting (synth first): {song.name}" if synth_first else f"Splitting: {song.name}")
+        print(f"Splitting: {song.name}")
+        pace_key = "orchonly" if orch_only else str(step_count)
         # The time estimate comes from how long the last split with the same number of steps took on
         # this computer, with half as much again added. Until there has been one, it is a cautious guess.
         timing_file = HERE / "stemtools.timing.json"
@@ -320,7 +322,7 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
         length = re.search(r"Duration: (\d+):(\d+):([\d.]+)", text)
         song_seconds = int(length.group(1)) * 3600 + int(length.group(2)) * 60 + float(length.group(3)) if length else 0
         if song_seconds > 0:
-            per_step = pace.get(str(step_count), 0) * 1.5 or 0.3
+            per_step = pace.get(pace_key, 0) * 1.5 or 0.3
             minutes = max(1, -(-step_count * song_seconds * per_step // 60))
             print(f"  Should take about {minutes:.0f} min (longer if something else is using the graphics card).", flush=True)
         split_started = time.time()
@@ -453,36 +455,43 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
             else:
                 save(stem_file(folder, "Vocals"), "Vocals")
 
-            folder = step(2, "Drums clean-up", ORCHESTRA, drums)
-            kit = stem_file(folder, "No Orchestra")
-            save(combine(kit, percussion, work / "drums.wav") if percussion else kit, "Drums")
-            rest = combine(rest, stem_file(folder, "Orchestra"), work / "rest.wav")
+            n = 1
+            if orch_split:
+                n = 2
+                folder = step(2, "Drums clean-up", ORCHESTRA, drums)
+                kit = stem_file(folder, "No Orchestra")
+                save(combine(kit, percussion, work / "drums.wav") if percussion else kit, "Drums")
+                rest = combine(rest, stem_file(folder, "Orchestra"), work / "rest.wav")
+            else:
+                save(drums, "Drums")
 
-            folder = step(3, "Keys", KEYS, rest)
+            folder = step(n + 1, "Keys", KEYS, rest)
             save(stem_file(folder, "Keys"), "Keys")
-            folder = step(4, "Guitar", GUITAR, stem_file(folder, "No Keys"))
+            folder = step(n + 2, "Guitar", GUITAR, stem_file(folder, "No Keys"))
             save(stem_file(folder, "Guitar"), "Guitar")
             rest = stem_file(folder, "No Guitar")
 
-            if synth_first:
-                folder = step(5, "Synth", SYNTH_FIND, rest)
+            if not orch_split:
+                folder = step(4, "Synth", SYNTH_FIND, rest)
                 save(stem_file(folder, "Synthesizer"), "Synth")
-                folder = step(6, "Orchestra", ORCHESTRA, stem_file(folder, "No Synthesizer"))
+                save(stem_file(folder, "No Synthesizer"), "Other")
             else:
-                folder = step(5, "Synth (pass 1 of 2)", ORCHESTRA_FIND, rest)
-                folder = step(6, "Synth (pass 2 of 2)", SYNTH_FIND, stem_file(folder, "No Orchestra"))
-                synth = stem_file(folder, "Synthesizer")
-                no_synth = combine(rest, synth, work / "no-synth.wav", subtract=True)
-                save(synth, "Synth")
-                folder = step(7, "Orchestra", ORCHESTRA, no_synth)
-            if orch_split:
+                if synth_first:
+                    folder = step(5, "Synth", SYNTH_FIND, rest)
+                    save(stem_file(folder, "Synthesizer"), "Synth")
+                    folder = step(6, "Orchestra", ORCHESTRA, stem_file(folder, "No Synthesizer"))
+                else:
+                    folder = step(5, "Synth (pass 1 of 2)", ORCHESTRA_FIND, rest)
+                    folder = step(6, "Synth (pass 2 of 2)", SYNTH_FIND, stem_file(folder, "No Orchestra"))
+                    synth = stem_file(folder, "Synthesizer")
+                    no_synth = combine(rest, synth, work / "no-synth.wav", subtract=True)
+                    save(synth, "Synth")
+                    folder = step(7, "Orchestra", ORCHESTRA, no_synth)
                 save(combine(join_sections(stem_file(folder, "Orchestra")), harp, work / "unsorted.wav"), "Unsorted Orchestra")
-            else:
-                save(stem_file(folder, "Orchestra"), "Orchestra")
-            save(stem_file(folder, "No Orchestra"), "Other")
+                save(stem_file(folder, "No Orchestra"), "Other")
 
     if song_seconds > 0:
-        pace[str(step_count)] = round((time.time() - split_started) / (step_count * song_seconds), 3)
+        pace[pace_key] = round((time.time() - split_started) / (step_count * song_seconds), 3)
         try:
             timing_file.write_text(json.dumps(pace), encoding="utf-8")
         except OSError:
@@ -542,12 +551,12 @@ def main():
         fail("Commands: audiodownload, videodownload, stemsplit, stemdownload")
     command = sys.argv[1]
     words = sys.argv[2:]
-    synth_first = "--synth" in words
+    synth_first = "--synthfirst" in words
     skip_empty = "--skipempty" in words
     no_vocal = "--novocal" in words
     orch_only = "--orchonly" in words
     orch_split = orch_only or "--orch" in words
-    switches = ("--synth", "--skipempty", "--novocal", "--orch", "--orchonly")
+    switches = ("--synthfirst", "--skipempty", "--novocal", "--orch", "--orchonly")
     arg = " ".join(word for word in words if word not in switches).strip().strip('"')
     cfg = load_config()
 

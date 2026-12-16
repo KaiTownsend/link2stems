@@ -5,8 +5,8 @@ Sets up four commands that work from any cmd window ("link2stems uninstall" remo
 
   audiodownload <link>   best audio from a YouTube link, as WAV
   videodownload <link>   H.264 / AAC MP4 (up to 1080p)
-  stemsplit [name|path]  split a song into 8 stems (Drums, Bass, Vocals, Keys,
-                         Guitar, Orchestra, Synth, Other)
+  stemsplit [name|path]  split a song into 7 stems (Drums, Bass, Vocals, Keys,
+                         Guitar, Synth, Other)
   stemdownload <link>    audiodownload, then stemsplit
 
 Installs what is missing: yt-dlp, ffmpeg and deno (through winget), Ultimate
@@ -214,18 +214,19 @@ $ToolScript = @'
 param([string]$Command, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)
 
 $cfg = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'stemtools.config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-$synthFirst = @($Rest) -contains '--synth'
+$synthFirst = @($Rest) -contains '--synthfirst'
 $skipEmpty  = @($Rest) -contains '--skipempty'
 $noVocal    = @($Rest) -contains '--novocal'
 $orchOnly   = @($Rest) -contains '--orchonly'
 $orchSplit  = $orchOnly -or (@($Rest) -contains '--orch')
-$Rest = @($Rest | Where-Object { $_ -notin '--synth', '--skipempty', '--novocal', '--orch', '--orchonly' })
+$Rest = @($Rest | Where-Object { $_ -notin '--synthfirst', '--skipempty', '--novocal', '--orch', '--orchonly' })
 $arg = (($Rest -join ' ').Trim()).Trim('"')
 $audioExt = '.wav', '.flac', '.mp3', '.m4a', '.aiff', '.aif', '.ogg', '.opus'
 
 # Each step keeps its remainder, so the stems still add up to the original mix.
-# The synth and orchestra models both take most of what they are given, so the
-# one that runs first wins: orchestra by default, synth with --synth.
+# The orchestra is only looked for with --orch. The synth and orchestra models both
+# take most of what they are given, so the one that runs first wins: orchestra
+# unless --synthfirst is given.
 $models = @{
     FourStem      = '4S-SCNet-XL-ZFTurbo'
     Keys          = 'xlance_key_mss.ckpt'
@@ -316,7 +317,7 @@ function Split-Song($file) {
 
     # The order the stems are numbered in. Stems from an earlier split are cleared first,
     # so splitting again with other switches leaves nothing stale behind.
-    $stemNames = 'Keys', 'Vocals', 'Synth', 'Guitar', 'Drums', 'Bass', 'Strings', 'Brass', 'Woodwinds', 'Orchestra', 'Unsorted Orchestra', 'Other'
+    $stemNames = 'Keys', 'Vocals', 'Synth', 'Guitar', 'Drums', 'Bass', 'Strings', 'Brass', 'Woodwinds', 'Unsorted Orchestra', 'Other'
     $anyStem = ($stemNames -join '|')
     $oldStem = '^(\d+ (' + $anyStem + ') - ' + [regex]::Escape($base) + '|' + [regex]::Escape($base) + ' \((' + $anyStem + ')\))\.wav(\.asd)?$'
     Get-ChildItem -LiteralPath $out -File | Where-Object { $_.Name -match $oldStem } | Remove-Item -Force
@@ -388,8 +389,7 @@ function Split-Song($file) {
         $dir
     }
 
-    $stepCount = 7
-    if ($synthFirst) { $stepCount = 6 }
+    $stepCount = 4
 
     # --orch: for music with an orchestra. A strings model takes the Strings first, then
     # one large model takes Brass, Woodwinds, the percussion and any strings still there; the
@@ -399,7 +399,8 @@ function Split-Song($file) {
     $sectionModel = 'mvsep_mega_model_bs_roformer_53_stems_v1.ckpt'
     $stringsModel = 'gilliaan_bsroformer_bowedstrings_v2.ckpt'
     if ($orchSplit) {
-        $stepCount += 3
+        $stepCount = 10
+        if ($synthFirst) { $stepCount = 9 }
         if ($orchOnly) { $stepCount = 4 }
         $mdxDir  = Join-Path (Split-Path -Parent $uvr) 'models\MDX_Net_Models'
         $dataDir = Join-Path $mdxDir 'model_data'
@@ -443,18 +444,20 @@ function Split-Song($file) {
         Install-Model $sectionModel 'mvsep_mega_model_bs_roformer_53_stems.yaml' 'https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.21' 'orchestra sections' '1.4 GB'
     }
     try {
-        if ($synthFirst) { Write-Host "Splitting (synth first): $($file.Name)" } else { Write-Host "Splitting: $($file.Name)" }
+        Write-Host "Splitting: $($file.Name)"
         # The time estimate comes from how long the last split with the same number of steps took on
         # this computer, with half as much again added. Until there has been one, it is a cautious guess.
         $timingFile = Join-Path $PSScriptRoot 'stemtools.timing.json'
         $pace = @{}
+        $paceKey = "$stepCount"
+        if ($orchOnly) { $paceKey = 'orchonly' }
         try { (Get-Content -LiteralPath $timingFile -Raw -ErrorAction Stop | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $pace["$($_.Name)"] = [double]$_.Value } } catch {}
         $songSeconds = 0.0
         $m = [regex]::Match((& ffmpeg -hide_banner -i $file.FullName 2>&1 | Out-String), 'Duration: (\d+):(\d+):([\d.]+)')
         if ($m.Success) { $songSeconds = [double]$m.Groups[1].Value * 3600 + [double]$m.Groups[2].Value * 60 + [double]$m.Groups[3].Value }
         if ($songSeconds -gt 0) {
             $perStep = 0.3
-            if ($pace["$stepCount"] -gt 0) { $perStep = $pace["$stepCount"] * 1.5 }
+            if ($pace[$paceKey] -gt 0) { $perStep = $pace[$paceKey] * 1.5 }
             $minutes = [Math]::Max(1, [Math]::Ceiling($stepCount * $songSeconds * $perStep / 60))
             Write-Host "  Should take about $minutes min (longer if something else is using the graphics card)."
         }
@@ -612,38 +615,49 @@ function Split-Song($file) {
             }
             else { Save-Stem (Get-StemFile $d 'Vocals') 'Vocals' }
 
-            $d = Invoke-Step 2 'Drums clean-up' $models.Orchestra $drums.FullName
-            if ($percussion) { Save-Stem (Merge-Audio (Get-StemFile $d 'No Orchestra').FullName $percussion.FullName $false (Join-Path $work 'drums.wav')) 'Drums' }
-            else { Save-Stem (Get-StemFile $d 'No Orchestra') 'Drums' }
-            $rest = Merge-Audio $rest.FullName (Get-StemFile $d 'Orchestra').FullName $false (Join-Path $work 'rest.wav')
+            $n = 1
+            if ($orchSplit) {
+                $n = 2
+                $d = Invoke-Step 2 'Drums clean-up' $models.Orchestra $drums.FullName
+                if ($percussion) { Save-Stem (Merge-Audio (Get-StemFile $d 'No Orchestra').FullName $percussion.FullName $false (Join-Path $work 'drums.wav')) 'Drums' }
+                else { Save-Stem (Get-StemFile $d 'No Orchestra') 'Drums' }
+                $rest = Merge-Audio $rest.FullName (Get-StemFile $d 'Orchestra').FullName $false (Join-Path $work 'rest.wav')
+            }
+            else { Save-Stem $drums 'Drums' }
 
-            $d = Invoke-Step 3 'Keys' $models.Keys $rest.FullName
+            $d = Invoke-Step ($n + 1) 'Keys' $models.Keys $rest.FullName
             Save-Stem (Get-StemFile $d 'Keys') 'Keys'
-            $d = Invoke-Step 4 'Guitar' $models.Guitar (Get-StemFile $d 'No Keys').FullName
+            $d = Invoke-Step ($n + 2) 'Guitar' $models.Guitar (Get-StemFile $d 'No Keys').FullName
             Save-Stem (Get-StemFile $d 'Guitar') 'Guitar'
             $rest = Get-StemFile $d 'No Guitar'
 
-            if ($synthFirst) {
-                $d = Invoke-Step 5 'Synth' $models.SynthFind $rest.FullName
+            if (-not $orchSplit) {
+                $d = Invoke-Step 4 'Synth' $models.SynthFind $rest.FullName
                 Save-Stem (Get-StemFile $d 'Synthesizer') 'Synth'
-                $d = Invoke-Step 6 'Orchestra' $models.Orchestra (Get-StemFile $d 'No Synthesizer').FullName
+                Save-Stem (Get-StemFile $d 'No Synthesizer') 'Other'
             }
             else {
-                $d = Invoke-Step 5 'Synth (pass 1 of 2)' $models.OrchestraFind $rest.FullName
-                $d = Invoke-Step 6 'Synth (pass 2 of 2)' $models.SynthFind (Get-StemFile $d 'No Orchestra').FullName
-                $synth = Get-StemFile $d 'Synthesizer'
-                $noSynth = Merge-Audio $rest.FullName $synth.FullName $true (Join-Path $work 'no-synth.wav')
-                Save-Stem $synth 'Synth'
-                $d = Invoke-Step 7 'Orchestra' $models.Orchestra $noSynth.FullName
+                if ($synthFirst) {
+                    $d = Invoke-Step 5 'Synth' $models.SynthFind $rest.FullName
+                    Save-Stem (Get-StemFile $d 'Synthesizer') 'Synth'
+                    $d = Invoke-Step 6 'Orchestra' $models.Orchestra (Get-StemFile $d 'No Synthesizer').FullName
+                }
+                else {
+                    $d = Invoke-Step 5 'Synth (pass 1 of 2)' $models.OrchestraFind $rest.FullName
+                    $d = Invoke-Step 6 'Synth (pass 2 of 2)' $models.SynthFind (Get-StemFile $d 'No Orchestra').FullName
+                    $synth = Get-StemFile $d 'Synthesizer'
+                    $noSynth = Merge-Audio $rest.FullName $synth.FullName $true (Join-Path $work 'no-synth.wav')
+                    Save-Stem $synth 'Synth'
+                    $d = Invoke-Step 7 'Orchestra' $models.Orchestra $noSynth.FullName
+                }
+                Save-Stem (Merge-Audio (Join-Sections (Get-StemFile $d 'Orchestra').FullName) $harp.FullName $false (Join-Path $work 'unsorted.wav')) 'Unsorted Orchestra'
+                Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
             }
-            if ($orchSplit) { Save-Stem (Merge-Audio (Join-Sections (Get-StemFile $d 'Orchestra').FullName) $harp.FullName $false (Join-Path $work 'unsorted.wav')) 'Unsorted Orchestra' }
-            else { Save-Stem (Get-StemFile $d 'Orchestra') 'Orchestra' }
-            Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
         }
     }
     finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
     if ($songSeconds -gt 0) {
-        $pace["$stepCount"] = [Math]::Round(((Get-Date) - $splitStarted).TotalSeconds / ($stepCount * $songSeconds), 3)
+        $pace[$paceKey] = [Math]::Round(((Get-Date) - $splitStarted).TotalSeconds / ($stepCount * $songSeconds), 3)
         try { $pace | ConvertTo-Json | Set-Content -LiteralPath $timingFile -Encoding UTF8 } catch {}
     }
 

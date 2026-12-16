@@ -5,8 +5,8 @@
 #
 #   audiodownload <link>   best audio from a YouTube link, as WAV
 #   videodownload <link>   H.264 / AAC MP4 (up to 1080p)
-#   stemsplit [name|path]  split a song into 8 stems (Drums, Bass, Vocals, Keys,
-#                          Guitar, Orchestra, Synth, Other)
+#   stemsplit [name|path]  split a song into 7 stems (Drums, Bass, Vocals, Keys,
+#                          Guitar, Synth, Other)
 #   stemdownload <link>    audiodownload, then stemsplit
 #
 # Everything it needs is downloaded into its own folder. Running it again

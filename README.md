@@ -6,7 +6,7 @@ Four commands for your terminal, on Windows and Mac:
 |---|---|
 | `audiodownload <link>` | Saves a YouTube link's audio as WAV |
 | `videodownload <link>` | Saves a YouTube link as MP4 (up to 1080p) |
-| `stemsplit [song name]` | Splits a song into 8 stems: Drums, Bass, Vocals, Keys, Guitar, Orchestra, Synth, Other |
+| `stemsplit [song name]` | Splits a song into 7 stems: Drums, Bass, Vocals, Keys, Guitar, Synth, Other |
 | `stemdownload <link>` | Downloads a song and splits it in one go |
 
 ## Install
@@ -44,50 +44,24 @@ stemdownload https://www.youtube.com/watch?v=VIDEO_ID
 - `stemsplit` followed by a file's full path splits that exact file.
 - You can also type a download command on its own and paste the link when it asks. Do that, or put the link in quotes, when the link contains `&`.
 
-Each song gets its own folder holding the stems and a copy of the full song. The stems are numbered, so they always sort in the same order: Keys, Vocals, Synth, Guitar, Drums, Bass, then the orchestra, with Other last. A stem with nothing in it (Guitar on a song with no guitar, for example) is left out and folded into Other. So is a stem that only holds a few faint scraps. The folder opens when the split finishes.
+Each song gets its own folder holding the stems and a copy of the full song. The stems are numbered, so they always sort in the same order: Keys, Vocals, Synth, Guitar, Drums, Bass, then any orchestra stems, with Other last. A stem with nothing in it (Guitar on a song with no guitar, for example) is left out and folded into Other. So is a stem that only holds a few faint scraps. The folder opens when the split finishes.
 
 A split starts by saying roughly how long it will take, and shows a running clock while it works.
 
-### Songs built on synths: `--synth`
-
-Add `--synth` to `stemsplit` or `stemdownload` when a song is all or mostly synths and has little or no orchestra:
-
-```
-stemdownload https://www.youtube.com/watch?v=VIDEO_ID --synth
-stemsplit some words --synth
-```
-
-Leave it off for everything else. Without it, the orchestra is found first, which is the right choice for orchestral and mixed songs.
-
-Expect some tracks to bleed into each other regardless: especially Orchestra/Synth tracks.
-
-### Skipping silence at the start: `--skipempty`
-
-Add `--skipempty` to `stemsplit` or `stemdownload` to cut the silence before the music begins. The stems and the full song are all cut by the same amount, so they still line up:
-
-```
-stemdownload https://www.youtube.com/watch?v=VIDEO_ID --skipempty
-```
-
-### Instrumental songs: `--novocal`
-
-Add `--novocal` to `stemsplit` or `stemdownload` when a song has no singing. No Vocals stem is made, and anything the splitter would have mistaken for a voice stays with the instruments:
-
-```
-stemdownload https://www.youtube.com/watch?v=VIDEO_ID --novocal
-```
-
 ### Orchestral music: `--orch`
 
-Add `--orch` to `stemsplit` or `stemdownload` when a song has an orchestra and you want its sections apart. Instead of one Orchestra stem you get Strings, Brass and Woodwinds, alongside the usual stems. Orchestral percussion goes to Drums:
+A normal split does not look for an orchestra, which keeps it quick. Add `--orch` to `stemsplit` or `stemdownload` when a song has one. You get Strings, Brass and Woodwinds alongside the usual stems, and orchestral percussion goes to Drums:
 
 ```
 stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orch
+stemsplit some words --orch
 ```
 
 Orchestral sound that belongs to no single section is saved as Unsorted Orchestra. A section that is hardly heard in the song is left out and goes there too.
 
-The first time you use it, two more models are downloaded (1.7 GB together). A split takes a little longer than usual.
+The first time you use it, two more models are downloaded (1.7 GB together). A split takes about twice as long as a normal one.
+
+Expect some bleed between the orchestra and Synth stems.
 
 ### Only the orchestra: `--orchonly`
 
@@ -95,6 +69,32 @@ Add `--orchonly` for music that is all orchestra. It separates the orchestra and
 
 ```
 stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orchonly
+```
+
+### Mostly synths, some orchestra: `--synthfirst`
+
+With `--orch`, the orchestra is found before the synths. Add `--synthfirst` as well when the song is mostly synths, so they are found first:
+
+```
+stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orch --synthfirst
+```
+
+It makes no difference without `--orch`.
+
+### Instrumental songs: `--novocal`
+
+Add `--novocal` when a song has no singing. No Vocals stem is made, and anything the splitter would have mistaken for a voice stays with the instruments:
+
+```
+stemdownload https://www.youtube.com/watch?v=VIDEO_ID --novocal
+```
+
+### Skipping silence at the start: `--skipempty`
+
+Add `--skipempty` to cut the silence before the music begins. The stems and the full song are all cut by the same amount, so they still line up:
+
+```
+stemdownload https://www.youtube.com/watch?v=VIDEO_ID --skipempty
 ```
 
 The options can be combined.
