@@ -1,4 +1,4 @@
-﻿# link2stems
+# link2stems
 
 Four commands for your terminal, on Windows and Mac:
 
