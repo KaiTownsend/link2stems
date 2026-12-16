@@ -258,6 +258,22 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
             step_count = 3 if orch_only else step_count + 2
             get_section_model(cfg)
         print(f"Splitting (synth first): {song.name}" if synth_first else f"Splitting: {song.name}")
+        # The time estimate comes from how long the last split with the same number of steps took on
+        # this computer, with half as much again added. Until there has been one, it is a cautious guess.
+        timing_file = HERE / "stemtools.timing.json"
+        try:
+            pace = json.loads(timing_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pace = {}
+        text = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(song)], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT).stdout.decode("utf-8", "replace")
+        length = re.search(r"Duration: (\d+):(\d+):([\d.]+)", text)
+        song_seconds = int(length.group(1)) * 3600 + int(length.group(2)) * 60 + float(length.group(3)) if length else 0
+        if song_seconds > 0:
+            per_step = pace.get(str(step_count), 0) * 1.5 or 0.3
+            minutes = max(1, -(-step_count * song_seconds * per_step // 60))
+            print(f"  Should take about {minutes:.0f} min (longer if something else is using the graphics card).", flush=True)
+        split_started = time.time()
         # --skipempty: silence at the start is cut from the song before it is split,
         # so the stems and the full song all start together where the music starts.
         source = skip_silence(song, work / "trimmed") if skip_empty else song
@@ -401,6 +417,13 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
             else:
                 save(stem_file(folder, "Orchestra"), "Orchestra")
             save(stem_file(folder, "No Orchestra"), "Other")
+
+    if song_seconds > 0:
+        pace[str(step_count)] = round((time.time() - split_started) / (step_count * song_seconds), 3)
+        try:
+            timing_file.write_text(json.dumps(pace), encoding="utf-8")
+        except OSError:
+            pass
 
     # A stem above -30 dB for less than a second in total is folded into Other.
     empty = [stem for stem in STEM_ORDER if stem != "Other"

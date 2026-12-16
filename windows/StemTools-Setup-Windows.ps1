@@ -386,6 +386,21 @@ function Split-Song($file) {
     }
     try {
         if ($synthFirst) { Write-Host "Splitting (synth first): $($file.Name)" } else { Write-Host "Splitting: $($file.Name)" }
+        # The time estimate comes from how long the last split with the same number of steps took on
+        # this computer, with half as much again added. Until there has been one, it is a cautious guess.
+        $timingFile = Join-Path $PSScriptRoot 'stemtools.timing.json'
+        $pace = @{}
+        try { (Get-Content -LiteralPath $timingFile -Raw -ErrorAction Stop | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $pace["$($_.Name)"] = [double]$_.Value } } catch {}
+        $songSeconds = 0.0
+        $m = [regex]::Match((& ffmpeg -hide_banner -i $file.FullName 2>&1 | Out-String), 'Duration: (\d+):(\d+):([\d.]+)')
+        if ($m.Success) { $songSeconds = [double]$m.Groups[1].Value * 3600 + [double]$m.Groups[2].Value * 60 + [double]$m.Groups[3].Value }
+        if ($songSeconds -gt 0) {
+            $perStep = 0.3
+            if ($pace["$stepCount"] -gt 0) { $perStep = $pace["$stepCount"] * 1.5 }
+            $minutes = [Math]::Max(1, [Math]::Ceiling($stepCount * $songSeconds * $perStep / 60))
+            Write-Host "  Should take about $minutes min (longer if something else is using the graphics card)."
+        }
+        $splitStarted = Get-Date
         # --skipempty: silence at the start is cut from the song before it is split,
         # so the stems and the full song all start together where the music starts.
         $source = $file
@@ -556,6 +571,10 @@ function Split-Song($file) {
         }
     }
     finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($songSeconds -gt 0) {
+        $pace["$stepCount"] = [Math]::Round(((Get-Date) - $splitStarted).TotalSeconds / ($stepCount * $songSeconds), 3)
+        try { $pace | ConvertTo-Json | Set-Content -LiteralPath $timingFile -Encoding UTF8 } catch {}
+    }
 
     # A stem above -30 dB for less than a second in total is folded into Other.
     $empty = @()
