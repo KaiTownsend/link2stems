@@ -61,12 +61,12 @@ Orchestral sound that belongs to no single section is saved as Unsorted Orchestr
 
 The first time you use it, two more models are downloaded (1.7 GB together). A split takes two to three times as long as a non-orchestral one.
 
-### Orchestra with notable synths: `--orchsynth`
+### Orchestra with no synths: `--orchnosynth`
 
-This usually fixes the problem of synths falling into orchestra tracks instead. Use `--orchsynth` when the song has a lot of synths alongside orchestra, so the synths are found first. Everything else is the same as `--orch`:
+`--orch` finds the synths before the rest of the orchestra, which usually keeps synths from falling into the orchestra tracks. Use `--orchnosynth` when the song has an orchestra and few or no synths, so the orchestra is found first. Everything else is the same as `--orch`:
 
 ```
-stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orchsynth
+stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orchnosynth
 ```
 
 ### Only the orchestra: `--orchonly`

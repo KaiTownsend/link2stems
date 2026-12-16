@@ -214,19 +214,20 @@ $ToolScript = @'
 param([string]$Command, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)
 
 $cfg = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'stemtools.config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-$synthFirst = @($Rest) -contains '--orchsynth'
+$orchFirst  = @($Rest) -contains '--orchnosynth'
 $skipEmpty  = @($Rest) -contains '--skipempty'
 $noVocal    = @($Rest) -contains '--novocal'
 $orchOnly   = @($Rest) -contains '--orchonly'
-$orchSplit  = $orchOnly -or $synthFirst -or (@($Rest) -contains '--orch')
-$Rest = @($Rest | Where-Object { $_ -notin '--orchsynth', '--skipempty', '--novocal', '--orch', '--orchonly' })
+$orchSplit  = $orchOnly -or $orchFirst -or (@($Rest) -contains '--orch')
+$synthFirst = $orchSplit -and -not $orchFirst
+$Rest = @($Rest | Where-Object { $_ -notin '--orchnosynth', '--skipempty', '--novocal', '--orch', '--orchonly' })
 $arg = (($Rest -join ' ').Trim()).Trim('"')
 $audioExt = '.wav', '.flac', '.mp3', '.m4a', '.aiff', '.aif', '.ogg', '.opus'
 
 # Each step keeps its remainder, so the stems still add up to the original mix.
 # The orchestra is only looked for with --orch. The synth and orchestra models both
-# take most of what they are given, so the one that runs first wins: orchestra
-# with --orch, synth with --orchsynth.
+# take most of what they are given, so the one that runs first wins: synth
+# with --orch, orchestra with --orchnosynth.
 $models = @{
     FourStem      = '4S-SCNet-XL-ZFTurbo'
     Keys          = 'xlance_key_mss.ckpt'
