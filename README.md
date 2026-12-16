@@ -59,7 +59,7 @@ stemsplit some words --orch
 
 Orchestral sound that belongs to no single section is saved as Unsorted Orchestra. A section that is hardly heard in the song is left out and goes there too.
 
-The first time you use it, two more models are downloaded (1.7 GB together). A split takes about twice as long as a normal one.
+The first time you use it, two more models are downloaded (1.7 GB together). A split takes two to three times as long as a normal one.
 
 Expect some bleed between the orchestra and Synth stems.
 
