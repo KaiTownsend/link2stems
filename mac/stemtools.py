@@ -117,11 +117,15 @@ def run_model(cfg, model, input_path, out_dir):
         "--set", "wav_type_set=32-bit Float",
         str(input_path),
     ]
-    result = subprocess.run(command, cwd=cfg["engineDir"], env=env,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    if result.returncode != 0:
-        tail = result.stdout.decode("utf-8", "replace").strip().splitlines()[-15:]
-        fail(f"Model '{model}' failed:\n" + "\n".join(tail))
+    # A model that fails is tried once more; if it fails again, what it said is shown.
+    for attempt in (1, 2):
+        result = subprocess.run(command, cwd=cfg["engineDir"], env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if result.returncode == 0:
+            return
+        time.sleep(3)
+    tail = result.stdout.decode("utf-8", "replace").strip().splitlines()[-15:]
+    fail(f"Model '{model}' failed:\n" + "\n".join(tail))
 
 
 SECTION_MODEL = "mvsep_mega_model_bs_roformer_53_stems_v1.ckpt"

@@ -303,9 +303,16 @@ function Split-Song($file) {
     Get-ChildItem -LiteralPath $out -File | Where-Object { $_.Name -match $oldStem } | Remove-Item -Force
 
     # 32-bit float keeps the in-between files from clipping.
+    # A model that fails is tried once more; if it fails again, what it said is shown.
     function Invoke-Model($model, $inputPath, $outDir) {
-        & $uvr separate --method mdx --model $model --output $outDir --format WAV --defaults --set 'wav_type_set=32-bit Float' $inputPath 2>$null | Out-Null
-        if ($LASTEXITCODE -ne 0) { Stop-WithError "Model '$model' failed." }
+        $log = Join-Path $work 'model.log'
+        foreach ($try in 1, 2) {
+            & $uvr separate --method mdx --model $model --output $outDir --format WAV --defaults --set 'wav_type_set=32-bit Float' $inputPath *> $log
+            if ($LASTEXITCODE -eq 0) { return }
+            Start-Sleep -Seconds 3
+        }
+        $said = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue | Where-Object { "$_".Trim() -and "$_" -notmatch '^\s*\+ |^At .+ char:\d+' } | ForEach-Object { "$_" -replace '^UVR_CLI\.\w+ : ', '' } | Select-Object -Last 8) -join "`n"
+        Stop-WithError "Model '$model' failed.`n$said"
     }
     function Get-StemFile($dir, $stem) {
         $f = @(Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Name.EndsWith("_($stem).wav") })
