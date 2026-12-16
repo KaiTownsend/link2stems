@@ -295,6 +295,13 @@ function Split-Song($file) {
     New-Item -ItemType Directory -Force -Path $work, $out | Out-Null
     $started = Get-Date
 
+    # The order the stems are numbered in. Stems from an earlier split are cleared first,
+    # so splitting again with other switches leaves nothing stale behind.
+    $stemNames = 'Keys', 'Vocals', 'Synth', 'Guitar', 'Drums', 'Bass', 'Other', 'Strings', 'Brass', 'Woodwinds', 'Orchestra', 'Unsorted Orchestra'
+    $anyStem = ($stemNames -join '|')
+    $oldStem = '^(\d+ (' + $anyStem + ') - ' + [regex]::Escape($base) + '|' + [regex]::Escape($base) + ' \((' + $anyStem + ')\))\.wav(\.asd)?$'
+    Get-ChildItem -LiteralPath $out -File | Where-Object { $_.Name -match $oldStem } | Remove-Item -Force
+
     # 32-bit float keeps the in-between files from clipping.
     function Invoke-Model($model, $inputPath, $outDir) {
         & $uvr separate --method mdx --model $model --output $outDir --format WAV --defaults --set 'wav_type_set=32-bit Float' $inputPath 2>$null | Out-Null
@@ -317,6 +324,16 @@ function Split-Song($file) {
         if ($LASTEXITCODE -ne 0) { Stop-WithError 'ffmpeg could not combine two files.' }
         Get-Item -LiteralPath $outPath
     }
+    # How long a file is above a level, in seconds and as a share of its length.
+    function Get-Loud($path, $level) {
+        $text = (& ffmpeg -hide_banner -nostats -i $path -af "silencedetect=noise=$([Math]::Round($level, 1))dB:d=0.1" -f null - 2>&1 | Out-String)
+        $m = [regex]::Match($text, 'Duration: (\d+):(\d+):([\d.]+)')
+        if (-not $m.Success) { return @{ Seconds = [double]::MaxValue; Share = 1.0 } }   # could not measure: keep the stem
+        [double]$total = [double]$m.Groups[1].Value * 3600 + [double]$m.Groups[2].Value * 60 + [double]$m.Groups[3].Value
+        [double]$quiet = 0
+        foreach ($x in [regex]::Matches($text, 'silence_duration: ([\d.]+)')) { $quiet += [double]$x.Groups[1].Value }
+        @{ Seconds = $total - $quiet; Share = ($total - $quiet) / [Math]::Max($total, 0.001) }
+    }
     function Invoke-Step($number, $label, $model, $inputPath) {
         $number += $firstStep
         Write-Host "  $number/$stepCount  $label"
@@ -326,10 +343,12 @@ function Split-Song($file) {
     }
 
     $stepCount = 7
-    if ($synthFirst) { $stepCount = 6 }
+    if ($synthFirst -and -not $orchSplit) { $stepCount = 6 }
 
     # --orchsplit: for music with an orchestra. One large model first takes Strings,
     # Brass, Woodwinds and the percussion; the usual chain then runs on what is left.
+    # Orchestral sound that is still left at the end goes back to the sections, and
+    # what none of them claims is saved as Unsorted Orchestra (as Synth with --synth).
     # --orchsplitonly stops after the orchestra. The model is downloaded the first
     # time it is asked for.
     $sectionModel = 'mvsep_mega_model_bs_roformer_53_stems_v1.ckpt'
@@ -393,11 +412,7 @@ function Split-Song($file) {
         $chainFrom = $source.FullName
         $firstStep = 0
         $percussion = $null
-        # With the sections out, what the orchestra model finds is only the part no section claimed.
-        $orchName = 'Orchestra'
         if ($orchSplit) {
-            $orchName = 'Unsorted Orchestra'
-            Remove-Item -LiteralPath (Join-Path $out "$base (Orchestra).wav") -Force -ErrorAction SilentlyContinue
             # The model works at 44.1 kHz; the song is brought to that first so its stems can be taken away from it.
             $mix = Join-Path $work 'mix.wav'
             & ffmpeg -v error -y -i $source.FullName -ar 44100 -ac 2 -c:a pcm_f32le $mix
@@ -410,6 +425,55 @@ function Split-Song($file) {
                 if ($stems.Count -eq 1) { $taken = "[1:a]aeval='-val(ch)':c=same[taken]" }
                 & ffmpeg -v error -y @inputs -filter_complex "$taken;[0:a][taken]amix=inputs=2:normalize=0" -c:a pcm_f32le $outPath
                 if ($LASTEXITCODE -ne 0) { Stop-WithError 'ffmpeg could not take the stems out of the song.' }
+            }
+
+            # With the sections out, the orchestra model still finds sound, mostly the sections' own
+            # distant or bright part. Each moment of it goes to the sections playing at that moment,
+            # by how loud each one is. A section heard for under 3% of the song is taken for stray
+            # sound and shared out too. Returns the file with what no section claimed.
+            function Join-Sections($leftover) {
+                $level = -20.0
+                $m = [regex]::Match((& ffmpeg -hide_banner -nostats -i $mix -af volumedetect -f null - 2>&1 | Out-String), 'mean_volume: (-?[\d.]+) dB')
+                if ($m.Success) { $level = [double]$m.Groups[1].Value }
+                $playing = @(); $stray = @()
+                foreach ($name in $sections.Keys) {
+                    $path = Join-Path $out "$base ($name).wav"
+                    if ((Get-Loud $path ($level - 15)).Share -lt 0.03) {
+                        $leftover = (Merge-Audio $leftover $path $false (Join-Path $work "with-$name.wav")).FullName
+                        Remove-Item -LiteralPath $path -Force
+                        $stray += $name
+                    }
+                    else { $playing += $name }
+                }
+                if ($stray.Count -gt 0) { Write-Host "  Hardly any: $($stray -join ', ') (shared between the other sections)" }
+                if ($playing.Count -eq 0) { return $leftover }
+
+                # The leftover is held back 50 ms so each loudness curve is read slightly ahead of it.
+                $floor = [Math]::Pow(10, ($level - 25) / 20).ToString('0.######', [Globalization.CultureInfo]::InvariantCulture)
+                $inputs = @('-i', $leftover); $graph = '[0:a]adelay=2205S:all=1[r];'; $labels = '[r]'; $total = $floor
+                for ($i = 1; $i -le $playing.Count; $i++) {
+                    $inputs += '-i'; $inputs += (Join-Path $out "$base ($($playing[$i - 1])).wav")
+                    $graph += "[$($i):a]aeval='(val(0)*val(0)+val(1)*val(1))/2':c=mono,aformat=sample_fmts=dbl,lowpass=f=3:p=1[e$i];"
+                    $labels += "[e$i]"; $total += "+sqrt(max(val($($i + 1)),0))"
+                }
+                $shares = @(); $exprs = @(); $maps = @(); $split = ''
+                for ($i = 1; $i -le $playing.Count; $i++) {
+                    foreach ($ch in 0, 1) { $exprs += "val($ch)*sqrt(max(val($($i + 1)),0))/($total)" }
+                    $shares += (Join-Path $work "share$i.wav")
+                    $split += "[all$i]pan=stereo|c0=c$(2 * $i - 2)|c1=c$(2 * $i - 1)[s$i];"
+                    $maps += '-map', "[s$i]", '-c:a', 'pcm_f32le', $shares[-1]
+                }
+                $graph += "$($labels)amerge=inputs=$($playing.Count + 1),aeval='$($exprs -join '|')',atrim=start_sample=2205,asetpts=N/SR/TB,"
+                $graph += "asplit=$($playing.Count)$((1..$playing.Count | ForEach-Object { "[all$_]" }) -join '');$($split.TrimEnd(';'))"
+                & ffmpeg -v error -y @inputs -filter_complex $graph @maps | Out-Null
+                if ($LASTEXITCODE -ne 0) { Stop-WithError 'ffmpeg could not share the leftover orchestra between the sections.' }
+                for ($i = 1; $i -le $playing.Count; $i++) {
+                    $path = Join-Path $out "$base ($($playing[$i - 1])).wav"
+                    Move-Item -LiteralPath (Merge-Audio $path $shares[$i - 1] $false (Join-Path $work "joined$i.wav")).FullName -Destination $path -Force
+                }
+                $unclaimed = Join-Path $work 'unclaimed.wav'
+                Remove-Stems $leftover $shares $unclaimed | Out-Null
+                $unclaimed
             }
 
             $sections = [ordered]@{ 'Strings' = 'Bowed Strings'; 'Brass' = 'Brass'; 'Woodwinds' = 'Woodwind' }
@@ -429,13 +493,12 @@ function Split-Song($file) {
             }
             $rest = Join-Path $work 'no-sections.wav'
             if ($orchOnly) {
-                foreach ($name in 'Bass', 'Vocals', 'Keys', 'Guitar', 'Synth') { Remove-Item -LiteralPath (Join-Path $out "$base ($name).wav") -Force -ErrorAction SilentlyContinue }
                 # The model's kit and percussion outputs overlap, so the kit is only taken once the percussion is out.
                 $kit = Get-StemFile $d2 'Drums'
                 Remove-Stems $left ($more + $kit.FullName) $rest
                 Save-Stem (Merge-Audio $percussion.FullName $kit.FullName $false (Join-Path $work 'drums.wav')) 'Drums'
                 $d = Invoke-Step 3 'Rest of the orchestra' $models.Orchestra $rest
-                Save-Stem (Get-StemFile $d 'Orchestra') $orchName
+                Save-Stem (Get-Item -LiteralPath (Join-Sections (Get-StemFile $d 'Orchestra').FullName)) 'Unsorted Orchestra'
                 Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
             }
             else {
@@ -443,9 +506,6 @@ function Split-Song($file) {
                 $chainFrom = $rest
                 $firstStep = 2
             }
-        }
-        else {
-            foreach ($name in 'Strings', 'Brass', 'Woodwinds', 'Unsorted Orchestra') { Remove-Item -LiteralPath (Join-Path $out "$base ($name).wav") -Force -ErrorAction SilentlyContinue }
         }
         if (-not $orchOnly) {
             $d = Invoke-Step 1 'Drums, Bass, Vocals' $models.FourStem $chainFrom
@@ -455,7 +515,6 @@ function Split-Song($file) {
             # --novocal: what the model took for a voice goes back in with the instruments.
             if ($noVocal) {
                 $rest = Merge-Audio $rest.FullName (Get-StemFile $d 'Vocals').FullName $false (Join-Path $work 'with-vocals.wav')
-                Remove-Item -LiteralPath (Join-Path $out "$base (Vocals).wav") -Force -ErrorAction SilentlyContinue
             }
             else { Save-Stem (Get-StemFile $d 'Vocals') 'Vocals' }
 
@@ -470,7 +529,8 @@ function Split-Song($file) {
             Save-Stem (Get-StemFile $d 'Guitar') 'Guitar'
             $rest = Get-StemFile $d 'No Guitar'
 
-            if ($synthFirst) {
+            # With --orchsplit, a synth model going first would also take the sections' leftover sound.
+            if ($synthFirst -and -not $orchSplit) {
                 $d = Invoke-Step 5 'Synth' $models.SynthFind $rest.FullName
                 Save-Stem (Get-StemFile $d 'Synthesizer') 'Synth'
                 $d = Invoke-Step 6 'Orchestra' $models.Orchestra (Get-StemFile $d 'No Synthesizer').FullName
@@ -483,26 +543,25 @@ function Split-Song($file) {
                 Save-Stem $synth 'Synth'
                 $d = Invoke-Step 7 'Orchestra' $models.Orchestra $noSynth.FullName
             }
-            Save-Stem (Get-StemFile $d 'Orchestra') $orchName
+            if ($orchSplit) {
+                $unclaimed = Get-Item -LiteralPath (Join-Sections (Get-StemFile $d 'Orchestra').FullName)
+                if ($synthFirst) {
+                    $synthPath = Join-Path $out "$base (Synth).wav"
+                    Move-Item -LiteralPath (Merge-Audio $synthPath $unclaimed.FullName $false (Join-Path $work 'synth.wav')).FullName -Destination $synthPath -Force
+                }
+                else { Save-Stem $unclaimed 'Unsorted Orchestra' }
+            }
+            else { Save-Stem (Get-StemFile $d 'Orchestra') 'Orchestra' }
             Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
         }
     }
     finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 
     # A stem above -30 dB for less than a second in total is folded into Other.
-    function Get-LoudSeconds($path) {
-        $text = (& ffmpeg -hide_banner -nostats -i $path -af 'silencedetect=noise=-30dB:d=0.1' -f null - 2>&1 | Out-String)
-        $m = [regex]::Match($text, 'Duration: (\d+):(\d+):([\d.]+)')
-        if (-not $m.Success) { return [double]::MaxValue }   # could not measure: keep the stem
-        [double]$total = [double]$m.Groups[1].Value * 3600 + [double]$m.Groups[2].Value * 60 + [double]$m.Groups[3].Value
-        [double]$quiet = 0
-        foreach ($x in [regex]::Matches($text, 'silence_duration: ([\d.]+)')) { $quiet += [double]$x.Groups[1].Value }
-        $total - $quiet
-    }
     $empty = @()
-    foreach ($stem in 'Drums', 'Bass', 'Vocals', 'Keys', 'Guitar', 'Synth', 'Orchestra', 'Unsorted Orchestra', 'Strings', 'Brass', 'Woodwinds') {
-        if (-not (Test-Path -LiteralPath (Join-Path $out "$base ($stem).wav"))) { continue }
-        if ((Get-LoudSeconds (Join-Path $out "$base ($stem).wav")) -lt 1.0) { $empty += $stem }
+    foreach ($stem in $stemNames) {
+        if ($stem -eq 'Other' -or -not (Test-Path -LiteralPath (Join-Path $out "$base ($stem).wav"))) { continue }
+        if ((Get-Loud (Join-Path $out "$base ($stem).wav") -30).Seconds -lt 1.0) { $empty += $stem }
     }
     if ($empty.Count -gt 0) {
         $other  = Join-Path $out "$base (Other).wav"
@@ -512,13 +571,18 @@ function Split-Song($file) {
         & ffmpeg -v error -y @inputs -filter_complex "amix=inputs=$($empty.Count + 1):normalize=0" -c:a pcm_f32le $merged
         if ($LASTEXITCODE -ne 0) { Stop-WithError 'ffmpeg could not fold the empty stems into Other.' }
         Move-Item -LiteralPath $merged -Destination $other -Force
-        foreach ($stem in $empty) {
-            $path = Join-Path $out "$base ($stem).wav"
-            Remove-Item -LiteralPath $path, "$path.asd" -Force -ErrorAction SilentlyContinue
-        }
+        foreach ($stem in $empty) { Remove-Item -LiteralPath (Join-Path $out "$base ($stem).wav") -Force }
         Write-Host "  Nothing in: $($empty -join ', ') (folded into Other)"
     }
 
+    # Numbered so the folder sorts in a set order, with the orchestra last.
+    $present = @($stemNames | Where-Object { Test-Path -LiteralPath (Join-Path $out "$base ($_).wav") })
+    $number = 0
+    foreach ($stem in $present) {
+        $number++
+        $label = "$number".PadLeft("$($present.Count)".Length, '0')
+        Move-Item -LiteralPath (Join-Path $out "$base ($stem).wav") -Destination (Join-Path $out "$label $stem - $base.wav") -Force
+    }
 
     $secs = [int]((Get-Date) - $started).TotalSeconds
     Write-Host ''
