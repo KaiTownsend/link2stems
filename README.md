@@ -22,7 +22,7 @@ Press Return to accept each suggested folder, or type your own.
 
 On both, wait for "All done", then open a new terminal window. The setup downloads everything it needs (several GB).
 
-Splitting is fastest on a Windows PC with an NVIDIA graphics card or a Mac with Apple silicon. On other computers it still works, but is much slower.
+Splitting speed is faster on better computers. On other computers it still works, but is much slower. The ETA wait time is usually an overestimate of the time it'll take to split your stems.
 
 To update or change the folders, run the same line again. It starts from your current folders and only downloads what is new.
 
@@ -34,7 +34,7 @@ Four commands for your terminal, on Windows and Mac:
 |---|---|
 | `audiodownload <link>` | Saves a YouTube link's audio as WAV |
 | `videodownload <link>` | Saves a YouTube link as MP4 (up to 1080p) |
-| `stemsplit [song name]` | Splits a song into 7 stems: Drums, Bass, Vocals, Keys, Guitar, Synth, Other |
+| `stemsplit <link>` | Splits a song into 7 stems: Drums, Bass, Vocals, Keys, Guitar, Synth, Other |
 | `stemdownload <link>` | Downloads a song and splits it in one go |
 
 ## Use
@@ -43,9 +43,7 @@ Four commands for your terminal, on Windows and Mac:
 stemdownload https://www.youtube.com/watch?v=VIDEO_ID
 ```
 
-Each song gets its own folder holding the stems and a copy of the full song. A stem with nothing in it (Guitar on a song with no guitar, for example) is left out and folded into Other. So is a stem that only holds a few faint scraps. The folder opens when the split finishes.
-
-A split starts by saying roughly how long it will take, and shows a running clock while it works.
+Each song gets its own folder holding the stems and a copy of the full song. A stem with nothing, or very little, in it (Guitar on a song with no guitar, for example) is left out and folded into the Other stem. The folder opens when the split finishes.
 
 ### Orchestral music: `--orch`
 
@@ -59,11 +57,11 @@ stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orch
 
 Orchestral sound that belongs to no single section is saved as Unsorted Orchestra. A section that is hardly heard in the song is left out and goes there too.
 
-The first time you use it, two more models are downloaded (1.7 GB together). A split takes two to three times as long as a normal one.
+The first time you use it, two more models are downloaded (1.7 GB together). A split takes two to three times as long as a non-orchestral one.
 
 ### Only the orchestra: `--orchonly`
 
-Add `--orchonly` for music that is all orchestra. It separates the orchestra and the drums, and nothing else: you get Strings, Brass, Woodwinds, Drums and Unsorted Orchestra. Everything that is not orchestra or drums (vocals, bass, keys, guitar, synths) stays together in Other. Use `--orch` if you want those apart too.
+Add `--orchonly` for music that is all orchestra. It separates the orchestra and the drums, and nothing else: you get Strings, Brass, Woodwinds, Drums and Unsorted Orchestra. Everything that is not orchestra or drums (vocals, bass, keys, guitar, synths) stays together in Other. Use `--orch` if you want those stems split too.
 
 ```
 stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orchonly
