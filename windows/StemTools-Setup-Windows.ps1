@@ -336,9 +336,22 @@ function Split-Song($file) {
     }
     function Invoke-Step($number, $label, $model, $inputPath) {
         $number += $firstStep
-        Write-Host "  $number/$stepCount  $label"
+        $line = "  $number/$stepCount  $label"
         $dir = Join-Path $work "step$number"
-        Invoke-Model $model $inputPath $dir
+        if ([Console]::IsOutputRedirected) { Write-Host $line; Invoke-Model $model $inputPath $dir; return $dir }
+        # The time since the split started ticks at the end of the line while the model runs.
+        $clock = [PowerShell]::Create()
+        [void]$clock.AddScript({
+            param($line, $from)
+            while ($true) {
+                $t = (Get-Date) - $from
+                [Console]::Write("`r$line  $([int][Math]::Floor($t.TotalMinutes)):$($t.Seconds.ToString('00')) ")
+                Start-Sleep -Milliseconds 500
+            }
+        }).AddArgument($line).AddArgument($splitStarted)
+        [void]$clock.BeginInvoke()
+        try { Invoke-Model $model $inputPath $dir }
+        finally { $clock.Stop(); $clock.Dispose(); [Console]::WriteLine() }
         $dir
     }
 

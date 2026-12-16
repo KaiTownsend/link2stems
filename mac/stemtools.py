@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -248,9 +249,30 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
 
         def step(number, label, model, input_path):
             number += first_step
-            print(f"  {number}/{step_count}  {label}", flush=True)
+            line = f"  {number}/{step_count}  {label}"
             folder = work / f"step{number}"
-            run_model(cfg, model, input_path, folder)
+            if not sys.stdout.isatty():
+                print(line, flush=True)
+                run_model(cfg, model, input_path, folder)
+                return folder
+            # The time since the split started ticks at the end of the line while the model runs.
+            done = threading.Event()
+
+            def tick():
+                while True:
+                    minutes, seconds = divmod(int(time.time() - split_started), 60)
+                    print(f"\r{line}  {minutes}:{seconds:02d} ", end="", flush=True)
+                    if done.wait(0.5):
+                        return
+
+            clock = threading.Thread(target=tick, daemon=True)
+            clock.start()
+            try:
+                run_model(cfg, model, input_path, folder)
+            finally:
+                done.set()
+                clock.join()
+                print(flush=True)
             return folder
 
         step_count = 6 if synth_first and not orch_split else 7
