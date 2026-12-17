@@ -10,7 +10,7 @@ This is a terminal-based stem splitter that can split Drums, Bass, Vocals, Keys,
 powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/KaiTownsend/link2stems/main/windows/link2stems-Setup-Windows.ps1 | iex"
 ```
 
-A window opens. Keep the suggested folders or choose your own, then press **Install**.
+A window opens. Pick your DAW, keep the suggested folders or choose your own, then press **Install**.
 
 **Mac:** open **Terminal**, paste this line and press Return:
 
@@ -18,7 +18,9 @@ A window opens. Keep the suggested folders or choose your own, then press **Inst
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/KaiTownsend/link2stems/main/mac/link2stems-Setup-Mac.sh)"
 ```
 
-Press Return to accept each suggested folder, or type your own.
+Type the number of your DAW, then press Return to accept each suggested folder, or type your own.
+
+The stems folder is suggested to suit your DAW (Ableton Live or Logic Pro for now), so the stems show up in its browser.
 
 On both, wait for "All done", then open a new terminal window. The setup downloads everything it needs (several GB).
 
@@ -61,39 +63,19 @@ Orchestral sound that belongs to no single section is saved as Unsorted Orchestr
 
 The first time you use it, two more models are downloaded (1.7 GB together). A split takes two to three times as long as a non-orchestral one.
 
-### Orchestra with no synths: `--orchfirst`
+### More tags
 
-`--orch` finds the synths before the rest of the orchestra, which usually keeps synths from falling into the orchestra tracks. Use `--orchfirst` when the song has an orchestra and few or no synths, so the orchestra is found first. Everything else is the same as `--orch`:
-
-```
-stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orchfirst
-```
-
-### Only the orchestra: `--orchonly`
-
-Add `--orchonly` for music that is all orchestra. It separates the orchestra and the drums, and nothing else: you get Strings, Brass, Woodwinds, Drums and Unsorted Orchestra. Everything that is not orchestra or drums (vocals, bass, keys, guitar, synths) stays together in Other. Use `--orch` if you want those stems split too.
+Splits are very customizable. There are tags for songs with only one orchestral section, for music that is all orchestra, for instrumentals and more, and they can be combined:
 
 ```
-stemdownload https://www.youtube.com/watch?v=VIDEO_ID --orchonly
+stemdownload https://www.youtube.com/watch?v=VIDEO_ID --brass --novocal
 ```
 
-### Instrumental songs: `--novocal`
-
-Add `--novocal` when a song has no singing. No Vocals stem is made, and anything the splitter would have mistaken for a voice stays with the instruments:
+This lists every tag with what it does:
 
 ```
-stemdownload https://www.youtube.com/watch?v=VIDEO_ID --novocal
+link2stems --help
 ```
-
-### Skipping silence at the start: `--skipempty`
-
-Add `--skipempty` to cut the silence before the music begins. The stems and the full song are all cut by the same amount, so they still line up:
-
-```
-stemdownload https://www.youtube.com/watch?v=VIDEO_ID --skipempty
-```
-
-The options can be combined. `link2stems --help` lists them in the terminal.
 
 ## Uninstalling
 

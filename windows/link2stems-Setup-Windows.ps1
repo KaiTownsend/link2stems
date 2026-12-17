@@ -47,6 +47,22 @@ $Models = [ordered]@{
     'xlance_syn_mss1.ckpt'              = 'https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/syn_mss1.pth'
 }
 
+# Where Ableton Live looks for the user's own samples, so the stems show up in its browser.
+# The User Library can be moved; the newest Live version's settings say where it is.
+function Get-AbletonStems {
+    $library = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Ableton\User Library'
+    try {
+        $settings = Get-ChildItem -Path (Join-Path $env:APPDATA 'Ableton\Live *\Preferences\Library.cfg') -ErrorAction Stop |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        $m = [regex]::Match((Get-Content -LiteralPath $settings.FullName -Raw), '(?s)<UserLibrary>.*?<ProjectName Value="([^"]+)".*?<ProjectPath Value="([^"]+)"')
+        if ($m.Success) { $library = (Join-Path $m.Groups[2].Value $m.Groups[1].Value) -replace '/', '\' }
+    }
+    catch {}
+    if (Test-Path -LiteralPath $library) { Join-Path $library 'Samples\Stems' }
+}
+$script:DefaultStems = $StemsDir
+$StemsGiven = $PSBoundParameters.ContainsKey('StemsDir')
+
 # Updating: start from the folders already in use.
 $script:Updating = $false
 try {
@@ -217,22 +233,23 @@ $ToolScript = @'
 param([string]$Command, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)
 
 $cfg = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'link2stems.config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-$known = '--orch', '--orchfirst', '--orchonly', '--novocal', '--skipempty'
+$known = '--orch', '--orchonly', '--strings', '--brass', '--woodwinds', '--novocal', '--skipempty'
 $tags = @($known | Where-Object { @($Rest) -contains $_ })
-$orchFirst  = $tags -contains '--orchfirst'
 $skipEmpty  = $tags -contains '--skipempty'
 $noVocal    = $tags -contains '--novocal'
 $orchOnly   = $tags -contains '--orchonly'
-$orchSplit  = $orchOnly -or $orchFirst -or ($tags -contains '--orch')
-$synthFirst = $orchSplit -and -not $orchFirst
+# --strings, --brass, --woodwinds: the orchestra split, for a song with only those sections.
+$only = @('Strings', 'Brass', 'Woodwinds' | Where-Object { $tags -contains "--$($_.ToLower())" })
+$orchSplit  = $orchOnly -or $only.Count -gt 0 -or ($tags -contains '--orch')
+$withStrings = $only.Count -eq 0 -or $only -contains 'Strings'
 $Rest = @($Rest | Where-Object { $_ -and $_ -notin $known })
 $arg = (($Rest -join ' ').Trim()).Trim('"')
 $audioExt = '.wav', '.flac', '.mp3', '.m4a', '.aiff', '.aif', '.ogg', '.opus'
 
 # Each step keeps its remainder, so the stems still add up to the original mix.
 # The orchestra is only looked for with --orch. The synth and orchestra models both
-# take most of what they are given, so the one that runs first wins: synth
-# with --orch, orchestra with --orchfirst.
+# take most of what they are given, so with --orch both get the same sound and each
+# part of it goes to the one that claimed it harder.
 $models = @{
     FourStem      = '4S-SCNet-XL-ZFTurbo'
     Keys          = 'xlance_key_mss.ckpt'
@@ -253,12 +270,21 @@ function Show-Help {
         '  stemdownload <link>      download a song and split it into stems',
         '  stemsplit [song name]    split a song you already downloaded (the newest one if no name)',
         '',
-        'Tags for stemdownload and stemsplit:',
+        'Tags, added after the link or the song name. They can be combined.',
+        '',
+        '  Orchestra:',
         '  --orch         also split the orchestra into Strings, Brass and Woodwinds',
-        '  --orchfirst    the same, for songs with few or no synths (the orchestra is found before the synths)',
-        '  --orchonly     only the orchestra and the drums',
+        '  --strings      like --orch, when strings are the only section: all of the orchestra goes to Strings',
+        '  --brass        like --orch, when brass is the only section: all of the orchestra goes to Brass',
+        '  --woodwinds    like --orch, when woodwinds are the only section: all of it goes to Woodwinds',
+        '                 (two of these together keep those two sections)',
+        '  --orchonly     only the orchestra and the drums, for music with nothing else in it',
+        '',
+        '  Other:',
         '  --novocal      no Vocals stem, for songs without singing',
         '  --skipempty    cut the silence before the music starts',
+        '',
+        'Example:  stemdownload <link> --brass --novocal',
         '',
         '  link2stems uninstall     remove link2stems from this computer'
     )) { Write-Host $line }
@@ -445,9 +471,9 @@ function Split-Song($file) {
     $sectionModel = 'mvsep_mega_model_bs_roformer_53_stems_v1.ckpt'
     $stringsModel = 'gilliaan_bsroformer_bowedstrings_v2.ckpt'
     if ($orchSplit) {
-        $stepCount = 10
-        if ($synthFirst) { $stepCount = 9 }
-        if ($orchOnly) { $stepCount = 4 }
+        $stepCount = 9
+        if ($orchOnly) { $stepCount = 3 }
+        if ($withStrings) { $stepCount++ }
         $mdxDir  = Join-Path (Split-Path -Parent $uvr) 'models\MDX_Net_Models'
         $dataDir = Join-Path $mdxDir 'model_data'
         New-Item -ItemType Directory -Force -Path (Join-Path $dataDir 'mdx_c_configs') | Out-Null
@@ -486,7 +512,7 @@ function Split-Song($file) {
                 [IO.File]::WriteAllText($card, '{"config_yaml": "' + $yamlName + '", "is_roformer": true, "model_type": "BS-Roformer", "is_karaoke": false}')
             }
         }
-        Install-Model $stringsModel 'gilliaan_bsroformer_bowedstrings_v2.yaml' 'https://huggingface.co/gilliaan/Stem-Separation-Models/resolve/main/BowedStrings/BandSplitRoformer' 'strings' '300 MB'
+        if ($withStrings) { Install-Model $stringsModel 'gilliaan_bsroformer_bowedstrings_v2.yaml' 'https://huggingface.co/gilliaan/Stem-Separation-Models/resolve/main/BowedStrings/BandSplitRoformer' 'strings' '300 MB' }
         Install-Model $sectionModel 'mvsep_mega_model_bs_roformer_53_stems.yaml' 'https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.21' 'orchestra sections' '1.4 GB'
     }
     try {
@@ -557,15 +583,17 @@ function Split-Song($file) {
             # distant or bright part. Each moment of it goes to the sections playing at that moment,
             # by how loud each one is, and never more than half as loud as the section itself.
             # A section heard for under 3% of the song is taken for stray sound and joins the
-            # leftover first. Returns the file with what no section claimed.
+            # leftover first, and so does one the tags say is not in the song.
+            # Returns the file with what no section claimed.
             function Join-Sections($leftover) {
                 $playing = @(); $stray = @()
                 foreach ($name in $sections.Keys) {
                     $path = Join-Path $out "$base ($name).wav"
-                    if ((Get-Loud $path ($level - 15)).Share -lt 0.03) {
+                    $wanted = $only.Count -eq 0 -or $only -contains $name
+                    if (-not $wanted -or (Get-Loud $path ($level - 15)).Share -lt 0.03) {
                         $leftover = (Merge-Audio $leftover $path $false (Join-Path $work "with-$name.wav")).FullName
                         Remove-Item -LiteralPath $path -Force
-                        $stray += $name
+                        if ($wanted) { $stray += $name }
                     }
                     else { $playing += $path }
                 }
@@ -608,14 +636,28 @@ function Split-Song($file) {
                 $unclaimed
             }
 
+            # What is left of the orchestra, with the harp, is saved as Unsorted Orchestra.
+            # When the tags name one section, it is that section's too.
+            function Save-Unsorted($leftover) {
+                $unsorted = Merge-Audio (Join-Sections $leftover) $harp.FullName $false (Join-Path $work 'unsorted.wav')
+                if ($only.Count -ne 1) { Save-Stem $unsorted 'Unsorted Orchestra'; return }
+                $path = Join-Path $out "$base ($($only[0])).wav"
+                if (Test-Path -LiteralPath $path) { $unsorted = Merge-Audio $path $unsorted.FullName $false (Join-Path $work 'one-section.wav') }
+                Save-Stem $unsorted $only[0]
+            }
+
             $sections = [ordered]@{ 'Strings' = 'Bowed Strings'; 'Brass' = 'Brass'; 'Woodwinds' = 'Woodwind' }
             # The large model misses a lot of the strings on some recordings, so a strings model goes first.
-            $d0 = Invoke-Step 1 'Strings' $stringsModel $mix
-            $strings = Get-StemFile $d0 'Strings'
-            $noStrings = Join-Path $work 'no-strings.wav'
-            Remove-Stems $mix @($strings.FullName) $noStrings
+            $o = 0; $strings = $null; $noStrings = $mix
+            if ($withStrings) {
+                $o = 1
+                $d0 = Invoke-Step 1 'Strings' $stringsModel $mix
+                $strings = Get-StemFile $d0 'Strings'
+                $noStrings = Join-Path $work 'no-strings.wav'
+                Remove-Stems $mix @($strings.FullName) $noStrings
+            }
 
-            $d1 = Invoke-Step 2 'Brass, Woodwinds' $sectionModel $noStrings
+            $d1 = Invoke-Step ($o + 1) 'Brass, Woodwinds' $sectionModel $noStrings
             $found = @($sections.Values | ForEach-Object { (Get-StemFile $d1 $_).FullName })
             $percussion = Get-StemFile $d1 'Percussion'
             # The harp comes out here too, so no later step takes its plucks for a guitar or a synth.
@@ -625,7 +667,7 @@ function Split-Song($file) {
             Remove-Stems $noStrings ($found + $percussion.FullName + $harp.FullName) $left
 
             # A second pass on what is left finds the sections the louder ones were hiding.
-            $d2 = Invoke-Step 3 'Hidden parts' $sectionModel $left
+            $d2 = Invoke-Step ($o + 2) 'Hidden parts' $sectionModel $left
             $more = @($sections.Values | ForEach-Object { (Get-StemFile $d2 $_).FullName })
             $moreHarp = Get-StemFile $d2 'Harp'
             $harp = Merge-Audio $harp.FullName $moreHarp.FullName $false (Join-Path $work 'harp.wav')
@@ -633,7 +675,7 @@ function Split-Song($file) {
             $i = 0
             foreach ($name in $sections.Keys) {
                 $sum = Merge-Audio $found[$i] $more[$i] $false (Join-Path $work "$name.wav")
-                if ($name -eq 'Strings') { $sum = Merge-Audio $sum.FullName $strings.FullName $false (Join-Path $work 'all-strings.wav') }
+                if ($name -eq 'Strings' -and $strings) { $sum = Merge-Audio $sum.FullName $strings.FullName $false (Join-Path $work 'all-strings.wav') }
                 Save-Stem $sum $name
                 $i++
             }
@@ -643,14 +685,14 @@ function Split-Song($file) {
                 $kit = Get-StemFile $d2 'Drums'
                 Remove-Stems $left ($more + $kit.FullName) $rest
                 Save-Stem (Merge-Audio $percussion.FullName $kit.FullName $false (Join-Path $work 'drums.wav')) 'Drums'
-                $d = Invoke-Step 4 'Rest of the orchestra' $models.Orchestra $rest
-                Save-Stem (Merge-Audio (Join-Sections (Get-StemFile $d 'Orchestra').FullName) $harp.FullName $false (Join-Path $work 'unsorted.wav')) 'Unsorted Orchestra'
+                $d = Invoke-Step ($o + 3) 'Rest of the orchestra' $models.Orchestra $rest
+                Save-Unsorted (Get-StemFile $d 'Orchestra').FullName
                 Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
             }
             else {
                 Remove-Stems $left $more $rest
                 $chainFrom = $rest
-                $firstStep = 3
+                $firstStep = $o + 2
             }
         }
         if (-not $orchOnly) {
@@ -686,20 +728,27 @@ function Split-Song($file) {
                 Save-Stem (Get-StemFile $d 'No Synthesizer') 'Other'
             }
             else {
-                if ($synthFirst) {
-                    $d = Invoke-Step 5 'Synth' $models.SynthFind $rest.FullName
-                    Save-Stem (Get-StemFile $d 'Synthesizer') 'Synth'
-                    $d = Invoke-Step 6 'Orchestra' $models.Orchestra (Get-StemFile $d 'No Synthesizer').FullName
-                }
-                else {
-                    $d = Invoke-Step 5 'Synth (pass 1 of 2)' $models.OrchestraFind $rest.FullName
-                    $d = Invoke-Step 6 'Synth (pass 2 of 2)' $models.SynthFind (Get-StemFile $d 'No Orchestra').FullName
-                    $synth = Get-StemFile $d 'Synthesizer'
-                    $noSynth = Merge-Audio $rest.FullName $synth.FullName $true (Join-Path $work 'no-synth.wav')
-                    Save-Stem $synth 'Synth'
-                    $d = Invoke-Step 7 'Orchestra' $models.Orchestra $noSynth.FullName
-                }
-                Save-Stem (Merge-Audio (Join-Sections (Get-StemFile $d 'Orchestra').FullName) $harp.FullName $false (Join-Path $work 'unsorted.wav')) 'Unsorted Orchestra'
+                # The synth finder and the orchestra finder get the same sound, so neither wins by
+                # going first. In each band of pitch at each moment, the Synth stem keeps what the
+                # synth finder claimed harder than the orchestra finder did; the rest stays behind
+                # for the orchestra. Channels 0-3 are the two claims, 4-5 the synth claim to cut down.
+                # The filter's output comes 3072 samples late, which is trimmed off again.
+                $d5 = Invoke-Step 5 'Synth' $models.SynthFind $rest.FullName
+                $d6 = Invoke-Step 6 'Orchestra' $models.OrchestraFind $rest.FullName
+                $clock = Start-Clock '  Deciding between synth and orchestra'
+                $claim = { param($first) @(foreach ($k in '-2', '-1', '+0', '+1', '+2') { foreach ($ch in $first, ($first + 1)) { "real(b$k,$ch)^2+imag(b$k,$ch)^2" } }) -join '+' }
+                $share = "(st(0,$(& $claim 0));st(1,$(& $claim 2));ld(0)*ld(0)/(ld(0)*ld(0)+ld(1)*ld(1)+1e-30))"
+                $graph = "[0:a]asplit[s1][s2];[s1][1:a][s2]amerge=inputs=3,apad=pad_len=3072,"
+                $graph += "afftfilt=real='re|re|re|re|re*$share|re*$share':imag='im|im|im|im|im*$share|im*$share':win_size=4096:overlap=0.75,"
+                $graph += "atrim=start_sample=3072,asetpts=N/SR/TB,pan=stereo|c0=c4|c1=c5,aeval='-val(ch)':c=same[synth];"
+                $graph += "[2:a][synth]amix=inputs=2:normalize=0:duration=first"
+                $noSynth = Join-Path $work 'no-synth.wav'
+                & ffmpeg -v error -y -i (Get-StemFile $d5 'Synthesizer').FullName -i (Get-StemFile $d6 'Orchestra').FullName -i $rest.FullName -filter_complex $graph -c:a pcm_f32le $noSynth
+                if ($LASTEXITCODE -ne 0) { Stop-WithError 'ffmpeg could not decide between the synth and the orchestra.' }
+                Stop-Clock $clock
+                Save-Stem (Merge-Audio $rest.FullName $noSynth $true (Join-Path $work 'synth.wav')) 'Synth'
+                $d = Invoke-Step 7 'Rest of the orchestra' $models.Orchestra $noSynth
+                Save-Unsorted (Get-StemFile $d 'Orchestra').FullName
                 Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
             }
         }
@@ -957,8 +1006,29 @@ function New-SetupForm {
     $intro.Size = New-Object System.Drawing.Size(608, 54)
     $intro.Text = "Sets up the audiodownload, videodownload, stemsplit and stemdownload commands. " +
                   "Installs yt-dlp, ffmpeg, Ultimate Vocal Remover 6 and its models if they are missing " +
-                  "(about 3 GB of downloads on a fresh PC). Choose where things go:"
+                  "(about 3 GB of downloads on a fresh PC). Choose your DAW and where things go:"
     $form.Controls.Add($intro)
+
+    # The DAW decides the suggested stems folder. On a first install Ableton is picked when it is found.
+    $script:AbletonStems = Get-AbletonStems
+    if ($script:AbletonStems -and -not $script:Updating -and -not $StemsGiven) { $StemsDir = $script:AbletonStems }
+    $dawLabel = New-Object System.Windows.Forms.Label
+    $dawLabel.Location = New-Object System.Drawing.Point(16, 77)
+    $dawLabel.Size = New-Object System.Drawing.Size(120, 20)
+    $dawLabel.Text = 'DAW'
+    $form.Controls.Add($dawLabel)
+    $daw = New-Object System.Windows.Forms.ComboBox
+    $daw.Location = New-Object System.Drawing.Point(140, 74)
+    $daw.Size = New-Object System.Drawing.Size(394, 23)
+    $daw.DropDownStyle = 'DropDownList'
+    [void]$daw.Items.AddRange(@('Ableton Live', 'Other'))
+    $daw.SelectedIndex = if ($script:AbletonStems -and $StemsDir -eq $script:AbletonStems) { 0 } else { 1 }
+    $daw.Add_SelectedIndexChanged({
+        if ($this.SelectedIndex -ne 0) { $script:Boxes[2].Text = $script:DefaultStems }
+        elseif ($script:AbletonStems) { $script:Boxes[2].Text = $script:AbletonStems }
+        else { [System.Windows.Forms.MessageBox]::Show("Ableton's User Library was not found. Choose the stems folder yourself.", 'link2stems Setup') | Out-Null }
+    })
+    $form.Controls.Add($daw)
 
     $rows = @(
         @{ Label = 'Downloaded audio'; Value = $AudioDir },
@@ -967,7 +1037,7 @@ function New-SetupForm {
         @{ Label = 'Commands';         Value = $BinDir }
     )
     $script:Boxes = @()
-    $y = 74
+    $y = 106
     foreach ($row in $rows) {
         $label = New-Object System.Windows.Forms.Label
         $label.Location = New-Object System.Drawing.Point(16, ($y + 3))
@@ -998,7 +1068,7 @@ function New-SetupForm {
 
     $log = New-Object System.Windows.Forms.TextBox
     $log.Location = New-Object System.Drawing.Point(16, ($y + 6))
-    $log.Size = New-Object System.Drawing.Size(608, 250)
+    $log.Size = New-Object System.Drawing.Size(608, 218)
     $log.Multiline = $true
     $log.ReadOnly = $true
     $log.ScrollBars = 'Vertical'

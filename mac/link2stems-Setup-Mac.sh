@@ -71,6 +71,19 @@ ask() {
   printf '%s' "${answer/#\~/$HOME}"
 }
 
+# Where Ableton Live looks for the user's own samples. The User Library can be moved;
+# the newest Live version's settings say where it is.
+ableton_stems() {
+  local settings name path library="$HOME/Music/Ableton/User Library"
+  settings="$(ls -t "$HOME/Library/Preferences/Ableton"/Live*/Library.cfg 2>/dev/null | head -1)"
+  if [ -n "$settings" ]; then
+    name="$(sed -n '/<UserLibrary>/,/<\/UserLibrary>/s/.*<ProjectName Value="\([^"]*\)".*/\1/p' "$settings" | head -1)"
+    path="$(sed -n '/<UserLibrary>/,/<\/UserLibrary>/s/.*<ProjectPath Value="\([^"]*\)".*/\1/p' "$settings" | head -1)"
+    if [ -n "$name" ] && [ -n "$path" ]; then library="$path/$name"; fi
+  fi
+  printf '%s' "$library/Samples/Stems"
+}
+
 if [ "$(uname -s)" != "Darwin" ] && [ "$DRY_RUN" -eq 0 ]; then
   stop "This setup is for macOS. Use the Windows line from the README instead."
 fi
@@ -111,6 +124,26 @@ if [ -f "$OLD_ANSWERS" ]; then
   DEF_ENGINE="${SAVED_ENGINE:-$DEF_ENGINE}"
   DEF_BIN="$OLD_BIN"
 fi
+# The DAW decides the suggested stems folder, so the stems show up in its browser.
+DEF_DAW="${SAVED_DAW:-3}"
+if [ ! -f "$OLD_ANSWERS" ]; then
+  if [ -d "$HOME/Library/Preferences/Ableton" ] || [ -d "$HOME/Music/Ableton" ]; then DEF_DAW=1
+  elif ls -d /Applications/Logic\ Pro*.app >/dev/null 2>&1; then DEF_DAW=2
+  fi
+fi
+say "Which DAW do you use? Type its number, or press Return to keep the suggestion."
+say "  1  Ableton Live"
+say "  2  Logic Pro"
+say "  3  Other"
+DAW="$(ask 'DAW' "$DEF_DAW")"
+case "$DAW" in
+  1) DAW_STEMS="$(ableton_stems)" ;;
+  2) DAW_STEMS="$HOME/Music/Logic/Stems" ;;
+  *) DAW=3; DAW_STEMS="$HOME/link2stems/stems" ;;
+esac
+# Updating with the same DAW as before keeps the stems folder in use.
+if [ ! -f "$OLD_ANSWERS" ] || [ "$DAW" != "${SAVED_DAW:-3}" ]; then DEF_STEMS="$DAW_STEMS"; fi
+say ""
 say "Where should things go? Press Return to keep the suggestion."
 AUDIO_DIR="$(ask 'Downloaded audio' "$DEF_AUDIO")"
 VIDEO_DIR="$(ask 'Downloaded video' "$DEF_VIDEO")"
@@ -255,8 +288,8 @@ if [ -f "$BIN_DIR/stemtools.timing.json" ] && [ ! -f "$BIN_DIR/link2stems.timing
   mv "$BIN_DIR/stemtools.timing.json" "$BIN_DIR/link2stems.timing.json"
 fi
 rm -f "$BIN_DIR/stemtools.py" "$BIN_DIR/stemtools.config.json" "$BIN_DIR/stemtools.setup-answers" "$BIN_DIR/stemtools.timing.json"
-printf 'SAVED_AUDIO=%q\nSAVED_VIDEO=%q\nSAVED_STEMS=%q\nSAVED_ENGINE=%q\nSAVED_OWN_UV=%q\n' \
-  "$AUDIO_DIR" "$VIDEO_DIR" "$STEMS_DIR" "$ENGINE_DIR" "$OWN_UV" > "$BIN_DIR/link2stems.setup-answers"
+printf 'SAVED_AUDIO=%q\nSAVED_VIDEO=%q\nSAVED_STEMS=%q\nSAVED_ENGINE=%q\nSAVED_OWN_UV=%q\nSAVED_DAW=%q\n' \
+  "$AUDIO_DIR" "$VIDEO_DIR" "$STEMS_DIR" "$ENGINE_DIR" "$OWN_UV" "$DAW" > "$BIN_DIR/link2stems.setup-answers"
 
 # Written with Python so that any character in a folder name is escaped correctly.
 AUDIO_DIR="$AUDIO_DIR" VIDEO_DIR="$VIDEO_DIR" STEMS_DIR="$STEMS_DIR" SRC_DIR="$SRC_DIR" \

@@ -17,9 +17,9 @@ HERE = Path(__file__).resolve().parent
 AUDIO_EXT = {".wav", ".flac", ".mp3", ".m4a", ".aiff", ".aif", ".ogg", ".opus"}
 
 # Each step keeps its remainder, so the stems still add up to the original mix.
-# The synth and orchestra models both take most of what they are given, so the
-# one that runs first wins: synth with --orch, orchestra with --orchfirst. The orchestra
-# is only looked for with --orch.
+# The orchestra is only looked for with --orch. The synth and orchestra models both
+# take most of what they are given, so with --orch both get the same sound and each
+# part of it goes to the one that claimed it harder.
 FOUR_STEM = "4S-SCNet-XL-ZFTurbo"
 KEYS = "xlance_key_mss.ckpt"
 GUITAR = "xlance_gtr_mss.ckpt"
@@ -142,7 +142,7 @@ ORCHESTRA_MODELS = {
 }
 
 
-def get_orchestra_models(cfg):
+def get_orchestra_models(cfg, with_strings=True):
     """--orch: for music with an orchestra. A strings model takes the Strings
     first, then one large model takes Brass, Woodwinds, the percussion and any
     strings still there; the usual chain then runs on what is left. Orchestral
@@ -153,6 +153,8 @@ def get_orchestra_models(cfg):
     data = folder / "model_data"
     (data / "mdx_c_configs").mkdir(parents=True, exist_ok=True)
     for name, (config_name, source, what, size) in ORCHESTRA_MODELS.items():
+        if name == STRINGS_MODEL and not with_strings:
+            continue
         config, model = data / "mdx_c_configs" / config_name, folder / name
         try:
             if not config.is_file():
@@ -254,7 +256,7 @@ def skip_silence(song, folder):
     return trimmed
 
 
-def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, orch_split=False, orch_only=False, tags=()):
+def split_song(cfg, song, skip_empty=False, no_vocal=False, orch_split=False, orch_only=False, only=(), tags=()):
     if not Path(cfg["engineDir"], "uvr6").is_dir():
         fail(f"The separation engine was not found in {cfg['engineDir']}. Run the link2stems setup again.")
     base = song.stem
@@ -314,8 +316,9 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
 
         step_count = 4
         if orch_split:
-            step_count = 4 if orch_only else (9 if synth_first else 10)
-            get_orchestra_models(cfg)
+            with_strings = not only or "Strings" in only
+            step_count = (3 if orch_only else 9) + with_strings
+            get_orchestra_models(cfg, with_strings)
         print(f"Splitting: {song.name}")
         pace_key = "orchonly" if orch_only else str(step_count)
         # The time estimate comes from how long the last split with the same number of steps took on
@@ -359,14 +362,17 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
             distant or bright part. Each moment of it goes to the sections playing at that moment,
             by how loud each one is, and never more than half as loud as the section itself.
             A section heard for under 3% of the song is taken for stray sound and joins the
-            leftover first. Returns the file with what no section claimed."""
+            leftover first, and so does one the tags say is not in the song.
+            Returns the file with what no section claimed."""
             playing, stray = [], []
             for name in sections:
                 path = out / f"{base} ({name}).wav"
-                if loud(path, level - 15)[1] < 0.03:
+                wanted = not only or name in only
+                if not wanted or loud(path, level - 15)[1] < 0.03:
                     leftover = combine(leftover, path, work / f"with-{name}.wav")
                     path.unlink()
-                    stray.append(name)
+                    if wanted:
+                        stray.append(name)
                 else:
                     playing.append(path)
             if stray:
@@ -408,6 +414,17 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
             stop_clock()
             return unclaimed
 
+        def save_unsorted(leftover):
+            """What is left of the orchestra, with the harp, is saved as Unsorted Orchestra.
+            When the tags name one section, it is that section's too."""
+            unsorted = combine(join_sections(leftover), harp, work / "unsorted.wav")
+            if len(only) != 1:
+                return save(unsorted, "Unsorted Orchestra")
+            path = out / f"{base} ({only[0]}).wav"
+            if path.exists():
+                unsorted = combine(path, unsorted, work / "one-section.wav")
+            save(unsorted, only[0])
+
         chain_from, first_step, percussion = source, 0, None
         if orch_split:
             # The model works at 44.1 kHz; the song is brought to that first so its stems can be taken away from it.
@@ -425,10 +442,13 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
             sections = {"Strings": "Bowed Strings", "Brass": "Brass", "Woodwinds": "Woodwind"}
 
             # The large model misses a lot of the strings on some recordings, so a strings model goes first.
-            strings = stem_file(step(1, "Strings", STRINGS_MODEL, mix), "Strings")
-            no_strings = take_out(mix, [strings], work / "no-strings.wav")
+            o, strings, no_strings = 0, None, mix
+            if with_strings:
+                o = 1
+                strings = stem_file(step(1, "Strings", STRINGS_MODEL, mix), "Strings")
+                no_strings = take_out(mix, [strings], work / "no-strings.wav")
 
-            first = step(2, "Brass, Woodwinds", SECTION_MODEL, no_strings)
+            first = step(o + 1, "Brass, Woodwinds", SECTION_MODEL, no_strings)
             found = [stem_file(first, stem) for stem in sections.values()]
             percussion = stem_file(first, "Percussion")
             # The harp comes out here too, so no later step takes its plucks for a guitar or a synth.
@@ -437,13 +457,13 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
             left = take_out(no_strings, found + [percussion, harp], work / "left.wav")
 
             # A second pass on what is left finds the sections the louder ones were hiding.
-            second = step(3, "Hidden parts", SECTION_MODEL, left)
+            second = step(o + 2, "Hidden parts", SECTION_MODEL, left)
             more = [stem_file(second, stem) for stem in sections.values()]
             more_harp = stem_file(second, "Harp")
             harp = combine(harp, more_harp, work / "harp.wav")
             for name, one, two in zip(sections, found, more):
                 both = combine(one, two, work / f"{name}.wav")
-                if name == "Strings":
+                if name == "Strings" and strings:
                     both = combine(both, strings, work / "all-strings.wav")
                 save(both, name)
             if orch_only:
@@ -451,12 +471,12 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
                 kit = stem_file(second, "Drums")
                 rest = take_out(left, more + [more_harp, kit], work / "no-sections.wav")
                 save(combine(percussion, kit, work / "drums.wav"), "Drums")
-                folder = step(4, "Rest of the orchestra", ORCHESTRA, rest)
-                save(combine(join_sections(stem_file(folder, "Orchestra")), harp, work / "unsorted.wav"), "Unsorted Orchestra")
+                folder = step(o + 3, "Rest of the orchestra", ORCHESTRA, rest)
+                save_unsorted(stem_file(folder, "Orchestra"))
                 save(stem_file(folder, "No Orchestra"), "Other")
             else:
                 chain_from = take_out(left, more + [more_harp], work / "no-sections.wav")
-                first_step = 3
+                first_step = o + 2
         if not orch_only:
             folder = step(1, "Drums, Bass, Vocals", FOUR_STEM, chain_from)
             save(stem_file(folder, "Bass"), "Bass")
@@ -488,18 +508,33 @@ def split_song(cfg, song, synth_first=False, skip_empty=False, no_vocal=False, o
                 save(stem_file(folder, "Synthesizer"), "Synth")
                 save(stem_file(folder, "No Synthesizer"), "Other")
             else:
-                if synth_first:
-                    folder = step(5, "Synth", SYNTH_FIND, rest)
-                    save(stem_file(folder, "Synthesizer"), "Synth")
-                    folder = step(6, "Orchestra", ORCHESTRA, stem_file(folder, "No Synthesizer"))
-                else:
-                    folder = step(5, "Synth (pass 1 of 2)", ORCHESTRA_FIND, rest)
-                    folder = step(6, "Synth (pass 2 of 2)", SYNTH_FIND, stem_file(folder, "No Orchestra"))
-                    synth = stem_file(folder, "Synthesizer")
-                    no_synth = combine(rest, synth, work / "no-synth.wav", subtract=True)
-                    save(synth, "Synth")
-                    folder = step(7, "Orchestra", ORCHESTRA, no_synth)
-                save(combine(join_sections(stem_file(folder, "Orchestra")), harp, work / "unsorted.wav"), "Unsorted Orchestra")
+                # The synth finder and the orchestra finder get the same sound, so neither wins by
+                # going first. In each band of pitch at each moment, the Synth stem keeps what the
+                # synth finder claimed harder than the orchestra finder did; the rest stays behind
+                # for the orchestra. Channels 0-3 are the two claims, 4-5 the synth claim to cut down.
+                # The filter's output comes 3072 samples late, which is trimmed off again.
+                synth_claim = stem_file(step(5, "Synth", SYNTH_FIND, rest), "Synthesizer")
+                orch_claim = stem_file(step(6, "Orchestra", ORCHESTRA_FIND, rest), "Orchestra")
+                stop_clock = start_clock("  Deciding between synth and orchestra")
+
+                def claim(first):
+                    return "+".join(f"real(b{k},{ch})^2+imag(b{k},{ch})^2"
+                                    for k in ("-2", "-1", "+0", "+1", "+2") for ch in (first, first + 1))
+                share = f"(st(0,{claim(0)});st(1,{claim(2)});ld(0)*ld(0)/(ld(0)*ld(0)+ld(1)*ld(1)+1e-30))"
+                graph = ("[0:a]asplit[s1][s2];[s1][1:a][s2]amerge=inputs=3,apad=pad_len=3072,"
+                         f"afftfilt=real='re|re|re|re|re*{share}|re*{share}':imag='im|im|im|im|im*{share}|im*{share}'"
+                         ":win_size=4096:overlap=0.75,atrim=start_sample=3072,asetpts=N/SR/TB,"
+                         "pan=stereo|c0=c4|c1=c5,aeval='-val(ch)':c=same[synth];"
+                         "[2:a][synth]amix=inputs=2:normalize=0:duration=first")
+                no_synth = work / "no-synth.wav"
+                if subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(synth_claim), "-i", str(orch_claim),
+                                   "-i", str(rest), "-filter_complex", graph, "-c:a", "pcm_f32le",
+                                   str(no_synth)]).returncode != 0:
+                    fail("ffmpeg could not decide between the synth and the orchestra.")
+                stop_clock()
+                save(combine(rest, no_synth, work / "synth.wav", subtract=True), "Synth")
+                folder = step(7, "Rest of the orchestra", ORCHESTRA, no_synth)
+                save_unsorted(stem_file(folder, "Orchestra"))
                 save(stem_file(folder, "No Orchestra"), "Other")
 
     if song_seconds > 0:
@@ -568,12 +603,21 @@ HELP = """link2stems
   stemdownload <link>      download a song and split it into stems
   stemsplit [song name]    split a song you already downloaded (the newest one if no name)
 
-Tags for stemdownload and stemsplit:
+Tags, added after the link or the song name. They can be combined.
+
+  Orchestra:
   --orch         also split the orchestra into Strings, Brass and Woodwinds
-  --orchfirst    the same, for songs with few or no synths (the orchestra is found before the synths)
-  --orchonly     only the orchestra and the drums
+  --strings      like --orch, when strings are the only section: all of the orchestra goes to Strings
+  --brass        like --orch, when brass is the only section: all of the orchestra goes to Brass
+  --woodwinds    like --orch, when woodwinds are the only section: all of it goes to Woodwinds
+                 (two of these together keep those two sections)
+  --orchonly     only the orchestra and the drums, for music with nothing else in it
+
+  Other:
   --novocal      no Vocals stem, for songs without singing
   --skipempty    cut the silence before the music starts
+
+Example:  stemdownload <link> --brass --novocal
 
   link2stems uninstall     remove link2stems from this computer"""
 
@@ -584,13 +628,13 @@ def main():
         return
     command = sys.argv[1]
     words = sys.argv[2:]
-    no_synth = "--orchfirst" in words
     skip_empty = "--skipempty" in words
     no_vocal = "--novocal" in words
     orch_only = "--orchonly" in words
-    orch_split = orch_only or no_synth or "--orch" in words
-    synth_first = orch_split and not no_synth
-    switches = ("--orch", "--orchfirst", "--orchonly", "--novocal", "--skipempty")
+    # --strings, --brass, --woodwinds: the orchestra split, for a song with only those sections.
+    only = [name for name in ("Strings", "Brass", "Woodwinds") if f"--{name.lower()}" in words]
+    orch_split = orch_only or bool(only) or "--orch" in words
+    switches = ("--orch", "--orchonly", "--strings", "--brass", "--woodwinds", "--novocal", "--skipempty")
     tags = [switch for switch in switches if switch in words]
     unknown = [word for word in words if word.startswith("--") and word not in switches]
     if unknown:
@@ -603,12 +647,12 @@ def main():
     elif command == "video":
         get_video(cfg, arg or ask_link())
     elif command == "split":
-        split_song(cfg, resolve_song(cfg, arg), synth_first, skip_empty, no_vocal, orch_split, orch_only, tags)
+        split_song(cfg, resolve_song(cfg, arg), skip_empty, no_vocal, orch_split, orch_only, only, tags)
     elif command == "stemdownload":
         song = get_audio(cfg, arg or ask_link())
         if song is None or not song.is_file():
             fail("The download finished but its file could not be found, so nothing was split.")
-        split_song(cfg, song, synth_first, skip_empty, no_vocal, orch_split, orch_only, tags)
+        split_song(cfg, song, skip_empty, no_vocal, orch_split, orch_only, only, tags)
     else:
         print(HELP)
 
