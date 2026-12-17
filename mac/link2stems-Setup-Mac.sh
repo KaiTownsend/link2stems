@@ -180,31 +180,20 @@ say ""
 say "Tools"
 export PATH="$TOOLS_DIR:$PATH"
 
-# The setup's own copy of uv keeps downloads in two folders in the home folder.
-# They are only this setup's to remove later if they were not there before it.
+# uv keeps its downloads in the engine folder. Its usual place in the home folder (~/.cache,
+# ~/.local) belongs to the administrator on some Macs, left by a command run with sudo.
+# An earlier version of this setup did use the home folder; OWN_UV remembers that for uninstall.
 OWN_UV="${SAVED_OWN_UV:-0}"
+export UV_CACHE_DIR="$TOOLS_DIR/uv-cache" UV_PYTHON_INSTALL_DIR="$TOOLS_DIR/uv-python"
 if have uv; then
   say "  uv: already there"
 elif [ "$DRY_RUN" -eq 1 ]; then
   say "  uv: MISSING, would download $UV_URL"
 else
   say "  uv: downloading ..."
-  if [ ! -e "$HOME/.cache/uv" ] && [ ! -e "$HOME/.local/share/uv" ]; then OWN_UV=1; fi
   mkdir -p "$TOOLS_DIR"
   curl -L --fail -sS "$UV_URL" | tar -xz -C "$TOOLS_DIR" --strip-components=1
   have uv || stop "uv did not unpack as expected."
-fi
-
-# On some Macs ~/.cache or ~/.local belongs to the administrator (left by a command run
-# with sudo), so uv cannot write there. It then keeps its downloads in the engine folder.
-can_write() {
-  local folder="$1"
-  while [ ! -e "$folder" ]; do folder="$(dirname "$folder")"; done
-  [ -d "$folder" ] && [ -w "$folder" ]
-}
-if ! can_write "$HOME/.cache/uv" || ! can_write "$HOME/.local/share/uv"; then
-  export UV_CACHE_DIR="$TOOLS_DIR/uv-cache" UV_PYTHON_INSTALL_DIR="$TOOLS_DIR/uv-python"
-  OWN_UV=0
 fi
 
 if have deno; then
