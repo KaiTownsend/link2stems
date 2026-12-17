@@ -195,6 +195,18 @@ else
   have uv || stop "uv did not unpack as expected."
 fi
 
+# On some Macs ~/.cache or ~/.local belongs to the administrator (left by a command run
+# with sudo), so uv cannot write there. It then keeps its downloads in the engine folder.
+can_write() {
+  local folder="$1"
+  while [ ! -e "$folder" ]; do folder="$(dirname "$folder")"; done
+  [ -d "$folder" ] && [ -w "$folder" ]
+}
+if ! can_write "$HOME/.cache/uv" || ! can_write "$HOME/.local/share/uv"; then
+  export UV_CACHE_DIR="$TOOLS_DIR/uv-cache" UV_PYTHON_INSTALL_DIR="$TOOLS_DIR/uv-python"
+  OWN_UV=0
+fi
+
 if have deno; then
   say "  deno: already there"
 elif [ "$DRY_RUN" -eq 1 ]; then
