@@ -4,7 +4,7 @@ This is a terminal-based stem splitter that can split Drums, Bass, Vocals, Keys,
 
 ## Install
 
-**Windows:** open **Command Prompt**, paste this line and press Enter:
+**Windows:** open **Command Prompt** (non-admin), paste this line and press Enter:
 
 ```
 powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/KaiTownsend/link2stems/main/windows/link2stems-Setup-Windows.ps1 | iex"
