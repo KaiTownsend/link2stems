@@ -256,7 +256,7 @@ def skip_silence(song, folder):
     return trimmed
 
 
-def split_song(cfg, song, skip_empty=False, no_vocal=False, orch_split=False, orch_only=False, only=(), tags=()):
+def split_song(cfg, song, skip_empty=False, no_vocal=False, orch_split=False, orch_only=False, only=(), tags=(), no_synth=False):
     if not Path(cfg["engineDir"], "uvr6").is_dir():
         fail(f"The separation engine was not found in {cfg['engineDir']}. Run the link2stems setup again.")
     base = song.stem
@@ -314,10 +314,10 @@ def split_song(cfg, song, skip_empty=False, no_vocal=False, orch_split=False, or
                 stop_clock()
             return folder
 
-        step_count = 4
+        step_count = 3 if no_synth else 4
         if orch_split:
             with_strings = not only or "Strings" in only
-            step_count = (3 if orch_only else 9) + with_strings
+            step_count = (3 if orch_only else 7 if no_synth else 9) + with_strings
             get_orchestra_models(cfg, with_strings)
         print(f"Splitting: {song.name}")
         pace_key = "orchonly" if orch_only else str(step_count)
@@ -503,10 +503,17 @@ def split_song(cfg, song, skip_empty=False, no_vocal=False, orch_split=False, or
             save(stem_file(folder, "Guitar"), "Guitar")
             rest = stem_file(folder, "No Guitar")
 
-            if not orch_split:
+            # --nosynth: the synth is not looked for, so nothing can be taken for one.
+            if not orch_split and no_synth:
+                save(rest, "Other")
+            elif not orch_split:
                 folder = step(4, "Synth", SYNTH_FIND, rest)
                 save(stem_file(folder, "Synthesizer"), "Synth")
                 save(stem_file(folder, "No Synthesizer"), "Other")
+            elif no_synth:
+                folder = step(5, "Rest of the orchestra", ORCHESTRA, rest)
+                save_unsorted(stem_file(folder, "Orchestra"))
+                save(stem_file(folder, "No Orchestra"), "Other")
             else:
                 # The synth finder and the orchestra finder get the same sound, so neither wins by
                 # going first. In each band of pitch at each moment, the Synth stem keeps what the
@@ -615,6 +622,7 @@ Tags, added after the link or the song name. They can be combined.
 
   Other:
   --novocal      no Vocals stem, for songs without singing
+  --nosynth      no Synth stem, for songs without synths (quicker, and nothing can be taken for a synth)
   --skipempty    cut the silence before the music starts
 
 Example:  stemdownload <link> --brass --novocal
@@ -630,11 +638,12 @@ def main():
     words = sys.argv[2:]
     skip_empty = "--skipempty" in words
     no_vocal = "--novocal" in words
+    no_synth = "--nosynth" in words
     orch_only = "--orchonly" in words
     # --strings, --brass, --woodwinds: the orchestra split, for a song with only those sections.
     only = [name for name in ("Strings", "Brass", "Woodwinds") if f"--{name.lower()}" in words]
     orch_split = orch_only or bool(only) or "--orch" in words
-    switches = ("--orch", "--orchonly", "--strings", "--brass", "--woodwinds", "--novocal", "--skipempty")
+    switches = ("--orch", "--orchonly", "--strings", "--brass", "--woodwinds", "--novocal", "--nosynth", "--skipempty")
     tags = [switch for switch in switches if switch in words]
     unknown = [word for word in words if word.startswith("--") and word not in switches]
     if unknown:
@@ -647,12 +656,12 @@ def main():
     elif command == "video":
         get_video(cfg, arg or ask_link())
     elif command == "split":
-        split_song(cfg, resolve_song(cfg, arg), skip_empty, no_vocal, orch_split, orch_only, only, tags)
+        split_song(cfg, resolve_song(cfg, arg), skip_empty, no_vocal, orch_split, orch_only, only, tags, no_synth)
     elif command == "stemdownload":
         song = get_audio(cfg, arg or ask_link())
         if song is None or not song.is_file():
             fail("The download finished but its file could not be found, so nothing was split.")
-        split_song(cfg, song, skip_empty, no_vocal, orch_split, orch_only, only, tags)
+        split_song(cfg, song, skip_empty, no_vocal, orch_split, orch_only, only, tags, no_synth)
     else:
         print(HELP)
 

@@ -233,10 +233,11 @@ $ToolScript = @'
 param([string]$Command, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)
 
 $cfg = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'link2stems.config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-$known = '--orch', '--orchonly', '--strings', '--brass', '--woodwinds', '--novocal', '--skipempty'
+$known = '--orch', '--orchonly', '--strings', '--brass', '--woodwinds', '--novocal', '--nosynth', '--skipempty'
 $tags = @($known | Where-Object { @($Rest) -contains $_ })
 $skipEmpty  = $tags -contains '--skipempty'
 $noVocal    = $tags -contains '--novocal'
+$noSynth    = $tags -contains '--nosynth'
 $orchOnly   = $tags -contains '--orchonly'
 # --strings, --brass, --woodwinds: the orchestra split, for a song with only those sections.
 $only = @('Strings', 'Brass', 'Woodwinds' | Where-Object { $tags -contains "--$($_.ToLower())" })
@@ -282,6 +283,7 @@ function Show-Help {
         '',
         '  Other:',
         '  --novocal      no Vocals stem, for songs without singing',
+        '  --nosynth      no Synth stem, for songs without synths (quicker, and nothing can be taken for a synth)',
         '  --skipempty    cut the silence before the music starts',
         '',
         'Example:  stemdownload <link> --brass --novocal',
@@ -462,6 +464,7 @@ function Split-Song($file) {
     }
 
     $stepCount = 4
+    if ($noSynth) { $stepCount = 3 }
 
     # --orch: for music with an orchestra. A strings model takes the Strings first, then
     # one large model takes Brass, Woodwinds, the percussion and any strings still there; the
@@ -472,6 +475,7 @@ function Split-Song($file) {
     $stringsModel = 'gilliaan_bsroformer_bowedstrings_v2.ckpt'
     if ($orchSplit) {
         $stepCount = 9
+        if ($noSynth) { $stepCount = 7 }
         if ($orchOnly) { $stepCount = 3 }
         if ($withStrings) { $stepCount++ }
         $mdxDir  = Join-Path (Split-Path -Parent $uvr) 'models\MDX_Net_Models'
@@ -722,10 +726,17 @@ function Split-Song($file) {
             Save-Stem (Get-StemFile $d 'Guitar') 'Guitar'
             $rest = Get-StemFile $d 'No Guitar'
 
-            if (-not $orchSplit) {
+            # --nosynth: the synth is not looked for, so nothing can be taken for one.
+            if (-not $orchSplit -and $noSynth) { Save-Stem $rest 'Other' }
+            elseif (-not $orchSplit) {
                 $d = Invoke-Step 4 'Synth' $models.SynthFind $rest.FullName
                 Save-Stem (Get-StemFile $d 'Synthesizer') 'Synth'
                 Save-Stem (Get-StemFile $d 'No Synthesizer') 'Other'
+            }
+            elseif ($noSynth) {
+                $d = Invoke-Step 5 'Rest of the orchestra' $models.Orchestra $rest.FullName
+                Save-Unsorted (Get-StemFile $d 'Orchestra').FullName
+                Save-Stem (Get-StemFile $d 'No Orchestra') 'Other'
             }
             else {
                 # The synth finder and the orchestra finder get the same sound, so neither wins by
