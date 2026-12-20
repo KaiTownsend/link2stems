@@ -4,10 +4,10 @@ This is a terminal-based stem splitter that can split Drums, Bass, Vocals, Keys,
 
 ## Install
 
-**Windows:** open **Command Prompt** (non-admin), paste this line and press Enter:
+**Windows:** open **PowerShell** (non-admin), paste this line and press Enter:
 
 ```
-powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/KaiTownsend/link2stems/main/windows/link2stems-Setup-Windows.ps1 | iex"
+irm https://raw.githubusercontent.com/KaiTownsend/link2stems/main/windows/link2stems-Setup-Windows.ps1 | iex
 ```
 
 A window opens. Pick your DAW, keep the suggested folders or choose your own, then press **Install**.
@@ -22,7 +22,9 @@ Type the number of your DAW, then press Return to accept each suggested folder, 
 
 The stems folder is suggested to suit your DAW (Ableton Live or Logic Pro for now), so the stems show up in its browser.
 
-On both, wait for "All done", then open a new terminal window. The setup downloads everything it needs (several GB).
+The setup downloads everything it needs (several GB). Wait for "All done".
+
+**Then close the window and open a new one.** The commands don't work in the window you installed from.
 
 Splitting speed is faster on better GPUs. Without one it still works, but is much slower. The ETA wait time is usually an overestimate of the time it'll take to split your stems.
 
