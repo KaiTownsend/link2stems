@@ -31,6 +31,7 @@ MODEL_NAMES=(
   "xlance_orch_mss.ckpt"
   "xlance_orch_mss1.ckpt"
   "xlance_syn_mss1.ckpt"
+  "BS-Roformer-Resurrection.ckpt"
 )
 MODEL_URLS=(
   "https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.13/model_scnet_ep_54_sdr_9.8051.ckpt"
@@ -39,6 +40,7 @@ MODEL_URLS=(
   "https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/orch_mss.pth"
   "https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/orch_mss1.pth"
   "https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/syn_mss1.pth"
+  "https://huggingface.co/pcunwa/BS-Roformer-Resurrection/resolve/main/BS-Roformer-Resurrection.ckpt"
 )
 
 DRY_RUN=0

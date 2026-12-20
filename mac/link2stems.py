@@ -26,6 +26,7 @@ GUITAR = "xlance_gtr_mss.ckpt"
 ORCHESTRA = "xlance_orch_mss.ckpt"
 ORCHESTRA_FIND = "xlance_orch_mss1.ckpt"
 SYNTH_FIND = "xlance_syn_mss1.ckpt"
+VOCALS = "BS-Roformer-Resurrection.ckpt"
 
 def fail(message):
     print(message, file=sys.stderr)
@@ -319,6 +320,9 @@ def split_song(cfg, song, skip_empty=False, no_vocal=False, orch_split=False, or
             with_strings = not only or "Strings" in only
             step_count = (3 if orch_only else 7 if no_synth else 9) + with_strings
             get_orchestra_models(cfg, with_strings)
+        # The voice is taken out by a model of its own, which is one more step.
+        if not no_vocal and not orch_only:
+            step_count += 1
         print(f"Splitting: {song.name}")
         pace_key = "orchonly" if orch_only else str(step_count)
         # The time estimate comes from how long the last split with the same number of steps took on
@@ -478,14 +482,22 @@ def split_song(cfg, song, skip_empty=False, no_vocal=False, orch_split=False, or
                 chain_from = take_out(left, more + [more_harp], work / "no-sections.wav")
                 first_step = o + 2
         if not orch_only:
-            folder = step(1, "Drums, Bass, Vocals", FOUR_STEM, chain_from)
+            # The voice comes out first, with a model made only for voices: it finds more of it
+            # (spoken and shouted lines too) than the four-stem model does. What the four-stem
+            # model still takes for a voice in what is left joins the Vocals stem.
+            voice = None
+            if not no_vocal:
+                folder = step(1, "Vocals", VOCALS, chain_from)
+                voice, chain_from = stem_file(folder, "Vocals"), stem_file(folder, "Instrumental")
+                first_step += 1
+            folder = step(1, "Drums, Bass", FOUR_STEM, chain_from)
             save(stem_file(folder, "Bass"), "Bass")
             drums, rest = stem_file(folder, "Drums"), stem_file(folder, "Other")
             # --novocal: what the model took for a voice goes back in with the instruments.
             if no_vocal:
                 rest = combine(rest, stem_file(folder, "Vocals"), work / "with-vocals.wav")
             else:
-                save(stem_file(folder, "Vocals"), "Vocals")
+                save(combine(voice, stem_file(folder, "Vocals"), work / "vocals.wav"), "Vocals")
 
             n = 1
             if orch_split:

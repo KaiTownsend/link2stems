@@ -45,6 +45,7 @@ $Models = [ordered]@{
     'xlance_orch_mss.ckpt'              = 'https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/orch_mss.pth'
     'xlance_orch_mss1.ckpt'             = 'https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/orch_mss1.pth'
     'xlance_syn_mss1.ckpt'              = 'https://huggingface.co/chenxie95/xlance-msr-ckpt/resolve/main/syn_mss1.pth'
+    'BS-Roformer-Resurrection.ckpt'     = 'https://huggingface.co/pcunwa/BS-Roformer-Resurrection/resolve/main/BS-Roformer-Resurrection.ckpt'
 }
 
 # Where Ableton Live looks for the user's own samples, so the stems show up in its browser.
@@ -258,6 +259,7 @@ $models = @{
     Orchestra     = 'xlance_orch_mss.ckpt'
     OrchestraFind = 'xlance_orch_mss1.ckpt'
     SynthFind     = 'xlance_syn_mss1.ckpt'
+    Vocals        = 'BS-Roformer-Resurrection.ckpt'
 }
 
 function Stop-WithError([string]$msg) { Write-Host $msg -ForegroundColor Red; exit 1 }
@@ -519,6 +521,8 @@ function Split-Song($file) {
         if ($withStrings) { Install-Model $stringsModel 'gilliaan_bsroformer_bowedstrings_v2.yaml' 'https://huggingface.co/gilliaan/Stem-Separation-Models/resolve/main/BowedStrings/BandSplitRoformer' 'strings' '300 MB' }
         Install-Model $sectionModel 'mvsep_mega_model_bs_roformer_53_stems.yaml' 'https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/download/v1.0.21' 'orchestra sections' '1.4 GB'
     }
+    # The voice is taken out by a model of its own, which is one more step.
+    if (-not $noVocal -and -not $orchOnly) { $stepCount++ }
     try {
         Write-Host "Splitting: $($file.Name)"
         # The time estimate comes from how long the last split with the same number of steps took on
@@ -700,7 +704,17 @@ function Split-Song($file) {
             }
         }
         if (-not $orchOnly) {
-            $d = Invoke-Step 1 'Drums, Bass, Vocals' $models.FourStem $chainFrom
+            # The voice comes out first, with a model made only for voices: it finds more of it
+            # (spoken and shouted lines too) than the four-stem model does. What the four-stem
+            # model still takes for a voice in what is left joins the Vocals stem.
+            $voice = $null
+            if (-not $noVocal) {
+                $d = Invoke-Step 1 'Vocals' $models.Vocals $chainFrom
+                $voice = Get-StemFile $d 'Vocals'
+                $chainFrom = (Get-StemFile $d 'Instrumental').FullName
+                $firstStep++
+            }
+            $d = Invoke-Step 1 'Drums, Bass' $models.FourStem $chainFrom
             Save-Stem (Get-StemFile $d 'Bass') 'Bass'
             $drums = Get-StemFile $d 'Drums'
             $rest  = Get-StemFile $d 'Other'
@@ -708,7 +722,7 @@ function Split-Song($file) {
             if ($noVocal) {
                 $rest = Merge-Audio $rest.FullName (Get-StemFile $d 'Vocals').FullName $false (Join-Path $work 'with-vocals.wav')
             }
-            else { Save-Stem (Get-StemFile $d 'Vocals') 'Vocals' }
+            else { Save-Stem (Merge-Audio $voice.FullName (Get-StemFile $d 'Vocals').FullName $false (Join-Path $work 'vocals.wav')) 'Vocals' }
 
             $n = 1
             if ($orchSplit) {
