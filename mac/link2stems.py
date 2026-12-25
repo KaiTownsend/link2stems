@@ -257,13 +257,28 @@ def skip_silence(song, folder):
     return trimmed
 
 
-def split_song(cfg, song, skip_empty=False, no_vocal=False, orch_split=False, orch_only=False, only=(), tags=(), no_synth=False):
+def split_song(cfg, song, skip_empty=False, no_vocal=False, orch_split=False, orch_only=False, only=(), tags=(), no_synth=False, to=None):
     if not Path(cfg["engineDir"], "uvr6").is_dir():
         fail(f"The separation engine was not found in {cfg['engineDir']}. Run the link2stems setup again.")
-    base = song.stem
+    base = song.stem if to is None else "Song"
     # The tags go in the folder's name, so splitting a song again another way keeps both.
     folder_name = f"{base} ({', '.join(tag.lstrip('-') for tag in tags)})" if tags else base
     out = Path(cfg["stemsDir"]) / folder_name
+    # --to: the split is made in a folder of its own and the stems are moved when all of them are
+    # ready, so one that fails leaves nothing behind.
+    if to is not None:
+        if not to or to.startswith("--"):
+            fail("--to needs a folder after it.")
+        to = Path(to).expanduser().absolute()
+        try:
+            to.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            fail(f"The folder '{to}' could not be made.")
+        there = [stem for stem in STEM_ORDER if (to / f"{stem}.wav").exists()]
+        if there:
+            fail(f"'{to}' already has stems in it ({there[0]}.wav). Choose another folder.")
+        stage = tempfile.TemporaryDirectory(prefix="link2stems-")
+        out = Path(stage.name)
     out.mkdir(parents=True, exist_ok=True)
     started = time.time()
 
@@ -556,7 +571,7 @@ def split_song(cfg, song, skip_empty=False, no_vocal=False, orch_split=False, or
                 save_unsorted(stem_file(folder, "Orchestra"))
                 save(stem_file(folder, "No Orchestra"), "Other")
 
-    if song_seconds > 0:
+    if song_seconds > 0 and to is None:
         pace[pace_key] = round((time.time() - split_started) / (step_count * song_seconds), 3)
         try:
             timing_file.write_text(json.dumps(pace), encoding="utf-8")
@@ -603,8 +618,18 @@ def split_song(cfg, song, skip_empty=False, no_vocal=False, orch_split=False, or
         if faint:
             print(f"  Hardly any: {', '.join(faint)} (folded into Other)")
 
-    # Numbered so the folder sorts in a set order, with the orchestra last.
     present = [stem for stem in STEM_ORDER if (out / f"{base} ({stem}).wav").exists()]
+    if to is not None:
+        for stem in present:
+            try:
+                shutil.move(str(out / f"{base} ({stem}).wav"), str(to / f"{stem}.wav"))
+            except OSError as error:
+                fail(f"{stem}.wav could not be saved in '{to}': {error}")
+        stage.cleanup()
+        print(f"\nDone in {int(time.time() - started)} s. Stems saved to: {to}")
+        return
+
+    # Numbered so the folder sorts in a set order, with the orchestra last.
     for number, stem in enumerate(present, 1):
         os.replace(out / f"{base} ({stem}).wav", out / f"{number:0{len(str(len(present)))}d} {stem} - {base}.wav")
 
@@ -648,6 +673,12 @@ def main():
         return
     command = sys.argv[1]
     words = sys.argv[2:]
+    # --to <folder>: for other programs that split songs with this one.
+    to = None
+    if "--to" in words:
+        at = words.index("--to")
+        to = "".join(words[at + 1:at + 2]).strip().strip('"')
+        del words[at:at + 2]
     skip_empty = "--skipempty" in words
     no_vocal = "--novocal" in words
     no_synth = "--nosynth" in words
@@ -668,12 +699,12 @@ def main():
     elif command == "video":
         get_video(cfg, arg or ask_link())
     elif command == "split":
-        split_song(cfg, resolve_song(cfg, arg), skip_empty, no_vocal, orch_split, orch_only, only, tags, no_synth)
+        split_song(cfg, resolve_song(cfg, arg), skip_empty, no_vocal, orch_split, orch_only, only, tags, no_synth, to)
     elif command == "stemdownload":
         song = get_audio(cfg, arg or ask_link())
         if song is None or not song.is_file():
             fail("The download finished but its file could not be found, so nothing was split.")
-        split_song(cfg, song, skip_empty, no_vocal, orch_split, orch_only, only, tags, no_synth)
+        split_song(cfg, song, skip_empty, no_vocal, orch_split, orch_only, only, tags, no_synth, to)
     else:
         print(HELP)
 

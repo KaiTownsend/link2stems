@@ -234,6 +234,13 @@ $ToolScript = @'
 param([string]$Command, [Parameter(ValueFromRemainingArguments = $true)][string[]]$Rest)
 
 $cfg = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'link2stems.config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+# --to <folder>: for other programs that split songs with this one.
+$to = $null
+$toAt = [array]::IndexOf(@($Rest), '--to')
+if ($toAt -ge 0) {
+    $to = "$(@($Rest)[$toAt + 1])".Trim().Trim('"')
+    $Rest = @(for ($i = 0; $i -lt $Rest.Count; $i++) { if ($i -ne $toAt -and $i -ne $toAt + 1) { $Rest[$i] } })
+}
 $known = '--orch', '--orchonly', '--strings', '--brass', '--woodwinds', '--novocal', '--nosynth', '--skipempty'
 $tags = @($known | Where-Object { @($Rest) -contains $_ })
 $skipEmpty  = $tags -contains '--skipempty'
@@ -364,6 +371,7 @@ function Split-Song($file) {
     if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { Stop-WithError 'ffmpeg was not found. Run the link2stems setup again.' }
 
     $base = $file.BaseName
+    if ($toAt -ge 0) { $base = 'Song' }
     # The tags go in the folder's name, so splitting a song again another way keeps both.
     $suffix = ''
     if ($tags.Count -gt 0) { $suffix = " ($(($tags | ForEach-Object { $_.TrimStart('-') }) -join ', '))" }
@@ -376,6 +384,21 @@ function Split-Song($file) {
     $base = $base.TrimEnd(' ', '-', '.', ',', '(', '[')
     if (-not $base) { $base = 'Song' }
     $out  = Join-Path $cfg.stemsDir "$base$suffix"
+    $stemNames = 'Keys', 'Vocals', 'Synth', 'Guitar', 'Drums', 'Bass', 'Strings', 'Brass', 'Woodwinds', 'Unsorted Orchestra', 'Other'
+    # --to: the split is made in a folder of its own and the stems are moved when all of them are
+    # ready, so one that fails leaves nothing behind.
+    if ($toAt -ge 0) {
+        if (-not $to -or $to -like '--*') { Stop-WithError '--to needs a folder after it.' }
+        try {
+            $to = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($to)
+            [void][IO.Directory]::CreateDirectory($to)
+        }
+        catch { Stop-WithError "The folder '$to' could not be made." }
+        if ($to.TrimEnd('\').Length + 23 -gt 259) { Stop-WithError "The path of the folder '$to' is too long for Windows." }
+        $there = @($stemNames | Where-Object { Test-Path -LiteralPath (Join-Path $to "$_.wav") })
+        if ($there.Count -gt 0) { Stop-WithError "'$to' already has stems in it ($($there[0]).wav). Choose another folder." }
+        $out = $script:stage = Join-Path $env:TEMP ('link2stems-' + [guid]::NewGuid().ToString('N') + '-stems')
+    }
     # A stem from an earlier split that another program has open cannot be replaced.
     foreach ($old in @(Get-ChildItem -LiteralPath $out -File -Filter '*.wav' -ErrorAction SilentlyContinue)) {
         try { $old.Open('Open', 'ReadWrite', 'None').Dispose() }
@@ -387,7 +410,6 @@ function Split-Song($file) {
 
     # The order the stems are numbered in. Stems from an earlier split are cleared first,
     # so splitting again with other switches leaves nothing stale behind.
-    $stemNames = 'Keys', 'Vocals', 'Synth', 'Guitar', 'Drums', 'Bass', 'Strings', 'Brass', 'Woodwinds', 'Unsorted Orchestra', 'Other'
     $anyStem = ($stemNames -join '|')
     $oldStem = '^(\d+ (' + $anyStem + ') - ' + [regex]::Escape($base) + '|' + [regex]::Escape($base) + ' \((' + $anyStem + ')\))\.wav(\.asd)?$'
     Get-ChildItem -LiteralPath $out -File | Where-Object { $_.Name -match $oldStem } | Remove-Item -Force
@@ -779,7 +801,7 @@ function Split-Song($file) {
         }
     }
     finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
-    if ($songSeconds -gt 0) {
+    if ($songSeconds -gt 0 -and $toAt -lt 0) {
         $pace[$paceKey] = [Math]::Round(((Get-Date) - $splitStarted).TotalSeconds / ($stepCount * $songSeconds), 3)
         try { $pace | ConvertTo-Json | Set-Content -LiteralPath $timingFile -Encoding UTF8 } catch {}
     }
@@ -813,8 +835,18 @@ function Split-Song($file) {
         if ($faint.Count -gt 0) { Write-Host "  Hardly any: $($faint -join ', ') (folded into Other)" }
     }
 
-    # Numbered so the folder sorts in a set order, with Other last.
     $present = @($stemNames | Where-Object { Test-Path -LiteralPath (Join-Path $out "$base ($_).wav") })
+    if ($toAt -ge 0) {
+        foreach ($stem in $present) {
+            try { Move-Item -LiteralPath (Join-Path $out "$base ($stem).wav") -Destination (Join-Path $to "$stem.wav") -ErrorAction Stop }
+            catch { Stop-WithError "$stem.wav could not be saved in '$to': $_" }
+        }
+        Write-Host ''
+        Write-Host "Done in $([int]((Get-Date) - $started).TotalSeconds) s. Stems saved to: $to"
+        return
+    }
+
+    # Numbered so the folder sorts in a set order, with Other last.
     $number = 0
     foreach ($stem in $present) {
         $number++
@@ -918,7 +950,7 @@ function Uninstall-Link2Stems {
     Write-Host 'link2stems is uninstalled.'
 }
 
-switch ($Command) {
+try { switch ($Command) {
     'link2stems' {
         if ($Rest[0] -ne 'uninstall') { Stop-WithError 'Type link2stems --help to see what there is.' }
         Uninstall-Link2Stems
@@ -934,7 +966,8 @@ switch ($Command) {
         Split-Song (Get-Item -LiteralPath $script:LastAudio)
     }
     default { Show-Help }
-}
+} }
+finally { if ($script:stage) { Remove-Item -LiteralPath $script:stage -Recurse -Force -ErrorAction SilentlyContinue } }
 '@
 
 $Wrappers = @{
